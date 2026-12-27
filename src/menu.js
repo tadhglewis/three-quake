@@ -1,3 +1,4 @@
+// Changed 2026-12-27 for tadhglewis/three-quake: the credits also link to the source of this copy.
 // Ported from: WinQuake/menu.c, WinQuake/menu.h -- menu system
 
 import { Cbuf_AddText } from './cmd.js';
@@ -2103,6 +2104,7 @@ function M_Setup_Key( key ) {
 */
 
 const CREDITS_SOURCE_URL = 'https://github.com/mrdoob/three-quake';
+const CREDITS_COPY_URL = 'https://github.com/tadhglewis/three-quake';
 
 function M_OpenCreditsSource() {
 
@@ -2137,8 +2139,9 @@ function M_Credits_Draw() {
 	M_Print( 16, 132, ' Barrett Alexander  Shawn Green\n' );
 	M_PrintWhite( 16, 148, 'JavaScript port\n' );
 	M_Print( 16, 156, ' mrdoob + claude + codex\n' );
-	M_PrintWhite( 16, 172, 'Source code\n' );
-	M_Print( 16, 180, ' github.com/mrdoob/three-quake\n' );
+	M_PrintWhite( 16, 168, 'Source code\n' );
+	M_Print( 16, 176, ' github.com/mrdoob/three-quake\n' );
+	M_Print( 16, 184, ' github.com/tadhglewis/three-quake\n' );
 
 }
 
@@ -2159,7 +2162,14 @@ function M_Credits_Key( key ) {
 
 function M_Credits_Touch( vx, vy ) {
 
-	if ( vy >= 172 ) {
+	if ( vy >= 184 ) {
+
+		window.open( CREDITS_COPY_URL, '_blank' );
+		return;
+
+	}
+
+	if ( vy >= 168 ) {
 
 		M_OpenCreditsSource();
 		return;
