@@ -3,7 +3,7 @@ await import( '../src/gl_rsurf.js' );
 
 const { net_message, set_net_driverlevel, set_net_freeSockets, qsocket_t } = await import( '../src/net.js' );
 const { SZ_Alloc, COM_SetNetMessage } = await import( '../src/common.js' );
-const { Cbuf_Init, Cmd_Init } = await import( '../src/cmd.js' );
+const { Cbuf_Init, Cbuf_Execute, Cmd_Init, Cmd_AddCommand, Cmd_Argv } = await import( '../src/cmd.js' );
 const { svs, sv, client_t } = await import( '../src/server.js' );
 const rooms = await import( '../src/net_rooms.js' );
 
@@ -130,5 +130,22 @@ Deno.test( 'leaving while connecting gives no connection', async () => {
 	const connecting = rooms.Rooms_Connect( 'room' );
 	rooms.Rooms_Leave();
 	assertEqual( await connecting, null, 'connection' );
+
+} );
+
+Deno.test( 'the name can come after joining', () => {
+
+	const room = fakeRoom( false );
+	room.me = { id: 'bob', name: 'Player', isMe: true };
+	let used = '';
+	Cmd_AddCommand( 'name', () => { used = Cmd_Argv( 1 ); } );
+	rooms.Rooms_Use( room );
+	Cbuf_Execute();
+	assertEqual( used, 'Player', 'name at first' );
+	room.me.name = 'Bob';
+	room.get( 'change', room.me );
+	Cbuf_Execute();
+	assertEqual( used, 'Bob', 'name from the site' );
+	rooms.Rooms_Leave();
 
 } );

@@ -300,8 +300,18 @@ export function Rooms_Use( next ) {
 	];
 	retryTimer = setInterval( _keepConnected, RETRY_MS );
 
-	const name = room.me.name.replace( /[^\x20-\x7e]|["\\;]/g, '' ).slice( 0, 15 ).trim();
-	if ( name ) Cbuf_AddText( 'name "' + name + '"\n' );
+	// The site can send the player's name a moment after they join.
+	let known = '';
+	const useName = () => {
+
+		const name = room.me.name.replace( /[^\x20-\x7e]|["\\;]/g, '' ).slice( 0, 15 ).trim();
+		if ( name && name !== known ) Cbuf_AddText( 'name "' + name + '"\n' );
+		known = name;
+
+	};
+
+	unsubscribe.push( room.on( 'change', ( player ) => { if ( player.isMe ) useName(); } ) );
+	useName();
 
 	if ( room.isHost === false ) {
 
