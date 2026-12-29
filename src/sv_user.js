@@ -1,5 +1,7 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: catch up when the moves of a client pile up.
 // Ported from: WinQuake/sv_user.c -- server code for moving users
 
+import { Rooms_IsBehind } from './net_rooms.js';
 import { Sys_Printf } from './sys.js';
 import { Con_Printf, Con_DPrintf, MSG_ReadFloat, MSG_ReadAngle, MSG_ReadShort,
 	MSG_ReadByte, MSG_ReadChar, MSG_ReadString, MSG_BeginReading,
@@ -552,7 +554,7 @@ Returns false if the client should be killed
 */
 
 // Maximum messages to process per client per frame.
-// Prevents infinite loops from async message queuing (WebTransport) and
+// Prevents infinite loops from async message queuing and
 // protects against malicious clients spamming messages to freeze the server.
 const MAX_MESSAGES_PER_CLIENT = 10;
 
@@ -686,7 +688,8 @@ export function SV_ReadClientMessage() {
 
 		}
 
-	} while ( ret === 1 );
+		// A move a frame, and more when they pile up, such as when this server is slower than the client.
+	} while ( ret === 1 || Rooms_IsBehind( host_client.netconnection ) );
 
 	return true;
 

@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: a comment.
 // Ported from: WinQuake/cl_input.c -- builds an intended movement command to send to the server
 
 import { PITCH, YAW, ROLL } from './quakedef.js';
@@ -40,7 +41,7 @@ const _sendmove_predCmd = {
 	buttons: 0
 };
 
-// WebTransport game servers parse QuakeWorld-style clc_delta requests.
+// Our servers parse QuakeWorld-style clc_delta requests.
 const USE_QW_COMMAND_EXTENSIONS = true;
 
 /*

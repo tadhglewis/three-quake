@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: players in other browsers get about 30 updates a second.
 // Ported from: WinQuake/sv_main.c -- server main program
 
 import { Sys_Error } from './sys.js';
@@ -435,10 +436,27 @@ export function SV_ClearDatagram() {
 SV_SendClientMessages
 =======================
 */
+// The rooms take a limited number of messages, so the players in other browsers get
+// an update less often than there are frames. Nothing that happens in between is lost.
+const REMOTE_INTERVAL = 1 / 30 - 0.001;
+const _remoteDatagram = { allowoverflow: false, overflowed: false, data: new Uint8Array( MAX_DATAGRAM ), maxsize: MAX_DATAGRAM, cursize: 0 };
+let _remoteSentAt = 0;
+
 export function SV_SendClientMessages() {
 
 	// update frags, names, etc
 	SV_UpdateToReliableMessages();
+
+	let remotes = false;
+	for ( let i = 0; i < svs.maxclients; i ++ )
+		if ( svs.clients[ i ].active && svs.clients[ i ].netconnection?.driver ) remotes = true;
+
+	if ( remotes === false ) _remoteDatagram.cursize = 0;
+	else if ( _remoteDatagram.cursize + sv.datagram.cursize < _remoteDatagram.maxsize )
+		SZ_Write( _remoteDatagram, sv.datagram.data, sv.datagram.cursize );
+
+	const sendRemotes = realtime - _remoteSentAt >= REMOTE_INTERVAL || realtime < _remoteSentAt;
+	if ( sendRemotes ) _remoteSentAt = realtime;
 
 	// build individual updates
 	for ( let i = 0; i < svs.maxclients; i ++ ) {
@@ -449,9 +467,13 @@ export function SV_SendClientMessages() {
 		if ( ! client.active )
 			continue;
 
+		const remote = client.netconnection?.driver > 0;
+		if ( remote && sendRemotes === false )
+			continue;
+
 		if ( client.spawned ) {
 
-			if ( ! SV_SendClientDatagram( client ) )
+			if ( ! SV_SendClientDatagram( client, remote ? _remoteDatagram : sv.datagram ) )
 				continue;
 
 		} else {
@@ -501,8 +523,13 @@ export function SV_SendClientMessages() {
 
 	}
 
-	// clear muzzle flashes
-	SV_CleanupEnts();
+	// clear muzzle flashes, once everyone has seen them
+	if ( sendRemotes || remotes === false ) {
+
+		_remoteDatagram.cursize = 0;
+		SV_CleanupEnts();
+
+	}
 
 }
 
@@ -1253,7 +1280,7 @@ const _sendNopMsg = { allowoverflow: false, overflowed: false, data: _sendNopBuf
 const _sendReconnectBuf = new Uint8Array( 128 );
 const _sendReconnectMsg = { allowoverflow: false, overflowed: false, data: _sendReconnectBuf, maxsize: 128, cursize: 0 };
 
-function SV_SendClientDatagram( client ) {
+function SV_SendClientDatagram( client, datagram ) {
 
 	// QW-style send gating: if transport is choked/backed up, skip building
 	// expensive per-frame datagrams and try again next frame.
@@ -1305,8 +1332,8 @@ function SV_SendClientDatagram( client ) {
 	SV_WriteEntitiesToClient( client, client.edict, pvs, _scdMsg );
 
 	// copy the server datagram if there is space
-	if ( _scdMsg.cursize + sv.datagram.cursize < _scdMsg.maxsize )
-		SZ_Write( _scdMsg, sv.datagram.data, sv.datagram.cursize );
+	if ( _scdMsg.cursize + datagram.cursize < _scdMsg.maxsize )
+		SZ_Write( _scdMsg, datagram.data, datagram.cursize );
 
 	// Record frame senttime and increment sequence
 	client.frames[ client.outgoing_sequence & PE_UPDATE_MASK ].senttime = sv.time;

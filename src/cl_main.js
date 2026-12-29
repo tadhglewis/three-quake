@@ -1,4 +1,4 @@
-// Changed 2026-12-29 for tadhglewis/three-quake: a failed connection no longer returns to the multiplayer menu.
+// Changed 2026-12-29 for tadhglewis/three-quake: connects through Devs Listened rooms.
 // Ported from: WinQuake/cl_main.c -- client main loop
 
 import { MAX_MODELS, MAX_SOUNDS, MAX_EDICTS, MAX_LIGHTSTYLES,
@@ -29,6 +29,8 @@ import { CL_InitTEnts, CL_UpdateTEnts } from './cl_tent.js';
 import { host_frametime, realtime, Host_Error, Host_ShutdownServer, Host_ClearMemory, sv } from './host.js';
 import { SCR_EndLoadingPlaque, SCR_BeginLoadingPlaque } from './gl_screen.js';
 import { S_StopAllSounds } from './snd_dma.js';
+import { svs } from './server.js';
+import { Rooms_Leave } from './net_rooms.js';
 import { CL_InitPrediction, CL_ResetPrediction, CL_PredictMove,
 	CL_GetPredictedPlayer, CL_SetUpPlayerPrediction,
 	CL_GetServerSequence, CL_GetValidSequence, CL_GetEntityFrame,
@@ -224,16 +226,19 @@ export function CL_Disconnect() {
 
 export function CL_Disconnect_f() {
 
+	// The player wants to stop, so they leave the others too.
+	Rooms_Leave();
+	CL_DisconnectGame_f();
+
+}
+
+/** Stop the game, and stay in the room for the next one. */
+function CL_DisconnectGame_f() {
+
+	cls.demonum = - 1;
 	CL_Disconnect();
 	if ( sv.active )
 		Host_ShutdownServer( false );
-
-	// Clear room from browser URL on explicit disconnect
-	if ( typeof window !== 'undefined' && window.location.search.includes( 'room=' ) ) {
-
-		history.replaceState( null, '', window.location.pathname );
-
-	}
 
 }
 
@@ -241,97 +246,41 @@ export function CL_Disconnect_f() {
 =====================
 CL_EstablishConnection
 
-Host should be either "local" or a net address to be passed on
-For remote connections, this handles async WebTransport connections.
+Host should be either "local" or "room", for whoever hosts the room.
+Returns whether it worked. Connecting to a room is async.
 =====================
 */
 export async function CL_EstablishConnection( host ) {
 
 	if ( cls.state === ca_dedicated )
-		return;
+		return false;
 
 	if ( cls.demoplayback )
-		return;
+		return false;
+
+	// A game alone ends the one with the others.
+	if ( host === 'local' && svs.maxclients === 1 )
+		Rooms_Leave();
 
 	CL_Disconnect();
 
-	// Clear room from browser URL when connecting to single player (local)
-	if ( host === 'local' && typeof window !== 'undefined' && window.location.search.includes( 'room=' ) ) {
+	const result = NET_Connect( host );
+	const netcon = result instanceof Promise ? await result : result;
 
-		history.replaceState( null, '', window.location.pathname );
+	if ( ! netcon ) {
 
-	}
-
-	try {
-
-		// NET_Connect may return a Promise for async connections (WebTransport)
-		const result = NET_Connect( host );
-		if ( result instanceof Promise ) {
-
-			// Async connection (WebTransport) with timeout
-			Con_Printf( 'Connecting to %s...\n', host );
-
-			// 30-second timeout for connection attempts
-			const CONNECTION_TIMEOUT_MS = 30000;
-			const timeoutPromise = new Promise( ( _, reject ) => {
-
-				setTimeout( () => reject( new Error( 'Connection timed out after 30 seconds' ) ), CONNECTION_TIMEOUT_MS );
-
-			} );
-
-			cls.netcon = await Promise.race( [ result, timeoutPromise ] );
-
-		} else {
-
-			// Sync connection (loopback)
-			cls.netcon = result;
-
-		}
-
-	} catch ( error ) {
-
-		// Connection failed with error
-		Con_Printf( 'CL_Connect: %s\n', error.message || 'connection failed' );
-
-		return;
+		Con_DPrintf( 'CL_Connect: connect failed\n' );
+		return false;
 
 	}
 
-	if ( ! cls.netcon ) {
-
-		Con_Printf( 'CL_Connect: connect failed\n' );
-
-		return;
-
-	}
-
+	cls.netcon = netcon;
 	Con_DPrintf( 'CL_EstablishConnection: connected to %s\n', host );
-
-	// Update browser URL with room ID for sharing
-	if ( typeof window !== 'undefined' && host.includes( '?room=' ) ) {
-
-		try {
-
-			const url = new URL( host );
-			const roomId = url.searchParams.get( 'room' );
-			if ( roomId ) {
-
-				const shareUrl = window.location.origin + window.location.pathname + '?room=' + roomId;
-				history.replaceState( null, '', shareUrl );
-
-			}
-
-		} catch ( e ) {
-
-			// Ignore URL parsing errors
-
-		}
-
-	}
 
 	cls.demonum = - 1; // not in the demo loop now
 	cls.state = ca_connected;
 	cls.signon = 0; // need all the signon messages before playing
+	return true;
 
 }
 
@@ -1276,6 +1225,7 @@ export function CL_Init() {
 
 	Cmd_AddCommand( 'entities', CL_PrintEntities_f );
 	Cmd_AddCommand( 'disconnect', CL_Disconnect_f );
+	Cmd_AddCommand( 'disconnect_game', CL_DisconnectGame_f );
 	Cmd_AddCommand( 'record', CL_Record_f );
 	Cmd_AddCommand( 'stop', CL_Stop_f );
 	Cmd_AddCommand( 'playdemo', CL_PlayDemo_f );

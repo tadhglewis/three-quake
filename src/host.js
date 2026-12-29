@@ -1,4 +1,4 @@
-// Changed 2026-12-29 for tadhglewis/three-quake: removed the online rooms.
+// Changed 2026-12-29 for tadhglewis/three-quake: the menus use Devs Listened rooms.
 // Ported from: WinQuake/host.c -- coordinates spawning and killing of local servers
 
 import { Sys_Printf, Sys_Error, Sys_FloatTime } from './sys.js';
@@ -322,6 +322,7 @@ export async function Host_Init( parms ) {
 		Draw_String: Draw_String,
 		S_LocalSound: S_LocalSound,
 		SCR_BeginLoadingPlaque: SCR_BeginLoadingPlaque,
+		SCR_EndLoadingPlaque: SCR_EndLoadingPlaque,
 		IN_RequestPointerLock: IN_RequestPointerLock,
 		host_time_get: () => host_time,
 		realtime_get: () => realtime,

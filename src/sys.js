@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: removed the messages of the old server.
 // Ported from: WinQuake/sys.h + sys_win.c -- system interface (browser)
 
 /*
@@ -40,8 +41,6 @@ const _quietLogAllowPatterns = [
 	/^Host_ServerFrame error:/,
 	/^SV_ReadClientMessage:/,
 	/^Unhandled promise rejection:/,
-	/^WebTransport server listening /,
-	/^WebTransport server driver initialized/,
 	/^NET_Init complete/
 ];
 

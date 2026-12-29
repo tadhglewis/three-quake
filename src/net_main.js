@@ -1,4 +1,4 @@
-// Changed 2026-12-29 for tadhglewis/three-quake: removed the WebTransport driver, as this copy is for one player.
+// Changed 2026-12-29 for tadhglewis/three-quake: multiplayer goes through Devs Listened rooms.
 // Ported from: WinQuake/net_main.c -- network main module
 
 import { Sys_Error, Sys_FloatTime } from './sys.js';
@@ -33,8 +33,12 @@ import {
 	Loop_GetMessage, Loop_SendMessage, Loop_SendUnreliableMessage,
 	Loop_CanSendMessage, Loop_CanSendUnreliableMessage, Loop_Close
 } from './net_loop.js';
-// The modules import each other, and they only load in this order.
-import './menu.js';
+import {
+	Rooms_Init, Rooms_Shutdown, Rooms_Listen,
+	Rooms_SearchForHosts, Rooms_Connect, Rooms_CheckNewConnections,
+	Rooms_GetMessage, Rooms_SendMessage, Rooms_SendUnreliableMessage,
+	Rooms_CanSendMessage, Rooms_CanSendUnreliableMessage, Rooms_Close
+} from './net_rooms.js';
 import { MAX_SCOREBOARD } from './quakedef.js';
 
 //============================================================================
@@ -401,7 +405,7 @@ const slistPollProcedure = new PollProcedure( null, 0.0, Slist_Poll );
 NET_Connect
 
 Connects to a host. For local connections, this is synchronous.
-For remote connections (WebTransport), this returns a Promise.
+For remote connections (rooms), this returns a Promise.
 ===================
 */
 export function NET_Connect( host ) {
@@ -442,25 +446,25 @@ export function NET_Connect( host ) {
 	}
 
 	// Check if this looks like a remote address (not 'local')
-	// For remote connections, ONLY use WebTransport - never fallback to loopback
+	// For remote connections, ONLY use a room - never fallback to loopback
 	if ( host && host !== 'local' ) {
 
-		// Remote connection - must use WebTransport
+		// Remote connection - must use a room
 		if ( net_numdrivers <= 1 || ! net_drivers[ 1 ].initialized ) {
 
-			Con_Printf( 'NET_Connect: WebTransport not available for remote connection\n' );
+			Con_Printf( 'NET_Connect: multiplayer is not available\n' );
 			return null;
 
 		}
 
-		set_net_driverlevel( 1 ); // WebTransport driver
+		set_net_driverlevel( 1 ); // rooms driver
 
-		// WebTransport Connect is async, return the promise
+		// Connecting is async, return the promise
 		// If it fails, the error will propagate - do NOT fallback to loopback
 		const ret = net_drivers[ 1 ].Connect( host );
 		if ( ret ) return ret;
 
-		// WebTransport failed to start connection
+		// There is no room to connect to
 		Con_Printf( 'NET_Connect: failed to connect to %s\n', host );
 		return null;
 
@@ -863,6 +867,22 @@ export function NET_Init() {
 	net_drivers[ 0 ].CanSendUnreliableMessage = Loop_CanSendUnreliableMessage;
 	net_drivers[ 0 ].Close = Loop_Close;
 	net_drivers[ 0 ].Shutdown = Loop_Shutdown;
+
+	// Set up the rooms driver (driver 1) for multiplayer
+	set_net_numdrivers( 2 );
+	net_drivers[ 1 ].name = 'Rooms';
+	net_drivers[ 1 ].Init = Rooms_Init;
+	net_drivers[ 1 ].Listen = Rooms_Listen;
+	net_drivers[ 1 ].SearchForHosts = Rooms_SearchForHosts;
+	net_drivers[ 1 ].Connect = Rooms_Connect;
+	net_drivers[ 1 ].CheckNewConnections = Rooms_CheckNewConnections;
+	net_drivers[ 1 ].QGetMessage = Rooms_GetMessage;
+	net_drivers[ 1 ].QSendMessage = Rooms_SendMessage;
+	net_drivers[ 1 ].SendUnreliableMessage = Rooms_SendUnreliableMessage;
+	net_drivers[ 1 ].CanSendMessage = Rooms_CanSendMessage;
+	net_drivers[ 1 ].CanSendUnreliableMessage = Rooms_CanSendUnreliableMessage;
+	net_drivers[ 1 ].Close = Rooms_Close;
+	net_drivers[ 1 ].Shutdown = Rooms_Shutdown;
 
 	// initialize all the drivers
 	for ( let d = 0; d < net_numdrivers; d ++ ) {

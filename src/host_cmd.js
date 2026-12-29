@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: connects through Devs Listened rooms, and strangers cannot chat.
 // Ported from: WinQuake/host_cmd.c
 
 import { Sys_Printf, Sys_Error, Sys_FloatTime } from './sys.js';
@@ -24,6 +25,7 @@ import { sv, svs, host_client, set_host_client,
 	NUM_SPAWN_PARMS, NUM_PING_TIMES } from './server.js';
 import { cls, cl, ca_connected, ca_dedicated, MAX_DEMOS } from './client.js';
 import { key_game, set_key_dest } from './keys.js';
+import { Rooms_IsPublic } from './net_rooms.js';
 import { CL_Disconnect, CL_EstablishConnection, CL_NextDemo,
 	cl_name, cl_color } from './cl_main.js';
 import { CL_StopPlayback } from './cl_demo.js';
@@ -247,8 +249,6 @@ function Host_Connect_f() {
 	}
 
 	// Use Cmd_Argv(1) to get the server address
-	// When quoted (e.g., connect "wts://host:port"), Cmd_Argv(1) properly returns the unquoted URL
-	// Cmd_Args() would include the quotes which breaks URL parsing
 	const name = Cmd_Argv( 1 );
 	if ( ! name || name.length === 0 ) {
 
@@ -257,12 +257,12 @@ function Host_Connect_f() {
 
 	}
 
-	Con_Printf( 'Connecting to %s...\n', name );
 
-	// CL_EstablishConnection is async (WebTransport handshake)
 	// Use .then() to call Host_Reconnect_f when connection succeeds
-	CL_EstablishConnection( name ).then( () => {
+	CL_EstablishConnection( name ).then( ( connected ) => {
 
+		if ( connected === false ) return;
+		set_key_dest( key_game ); // remove console or menu
 		Host_Reconnect_f();
 
 	} ).catch( ( e ) => {
@@ -376,6 +376,13 @@ function Host_Say( teamonly ) {
 
 	let fromServer = false;
 
+	if ( Rooms_IsPublic() ) {
+
+		if ( cmd_source === src_command ) Con_Printf( 'You can chat in games with friends.\n' );
+		return;
+
+	}
+
 	if ( cmd_source === src_command ) {
 
 		if ( cls.state === ca_dedicated ) {
@@ -458,6 +465,8 @@ function Host_Say_Team_f() {
 }
 
 function Host_Tell_f() {
+
+	if ( Rooms_IsPublic() ) return;
 
 	if ( cmd_source === src_command ) {
 

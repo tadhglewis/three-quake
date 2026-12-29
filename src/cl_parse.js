@@ -1,5 +1,7 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: another player's server cannot run any command here.
 // Ported from: WinQuake/cl_parse.c -- parse a message received from the server
 
+import { sv } from './server.js';
 import { MAX_MODELS, MAX_SOUNDS, MAX_EDICTS, MAX_LIGHTSTYLES,
 	MAX_CL_STATS, MAX_SCOREBOARD,
 	STAT_HEALTH, STAT_FRAGS, STAT_WEAPON, STAT_AMMO, STAT_ARMOR,
@@ -333,13 +335,13 @@ export function CL_ParseServerInfo() {
 	// Lazy-load: if the world BSP isn't cached yet, fetch it on demand and reconnect
 	if ( nummodels > 1 && COM_FindFile( model_precache[ 1 ] ) === null ) {
 
-		const addr = cls.netcon != null ? cls.netcon.address : null;
+		const remote = cls.netcon?.driver > 0;
 		Con_Printf( 'Fetching %s...\n', model_precache[ 1 ] );
 		COM_EnsureFile( model_precache[ 1 ] ).then( ( success ) => {
 
-			if ( success && addr != null ) {
+			if ( success && remote ) {
 
-				Cbuf_AddText( 'connect "' + addr + '"\n' );
+				Cbuf_AddText( 'connect room\n' );
 
 			} else {
 
@@ -1211,6 +1213,17 @@ export function CL_ParseStaticSound() {
 
 }
 
+// What the game itself stuffs. The server can be a stranger's browser.
+const STUFFED = /^(bf|reconnect|v_cshift|_movevars)( [-+.\de ]*)?$/;
+
+function CL_StuffText( text ) {
+
+	if ( sv.active === false && cls.demoplayback === false )
+		text = text.split( '\n' ).filter( ( line ) => STUFFED.test( line.trim() ) ).map( ( line ) => line + '\n' ).join( '' );
+	Cbuf_AddText( text );
+
+}
+
 /*
 =====================
 CL_ParseServerMessage
@@ -1307,7 +1320,7 @@ export function CL_ParseServerMessage() {
 				break;
 
 			case svc_stufftext:
-				Cbuf_AddText( MSG_ReadString() );
+				CL_StuffText( MSG_ReadString() );
 				break;
 
 			case svc_damage:

@@ -1,5 +1,5 @@
 // Changed 2026-12-27 for tadhglewis/three-quake: the credits also link to the source of this copy.
-// Changed 2026-12-29 for tadhglewis/three-quake: removed the multiplayer menus, as this copy is for one player.
+// Changed 2026-12-29 for tadhglewis/three-quake: the multiplayer menus use Devs Listened rooms.
 // Ported from: WinQuake/menu.c, WinQuake/menu.h -- menu system
 
 import { Cbuf_AddText } from './cmd.js';
@@ -12,12 +12,14 @@ import {
 	keybindings, Key_SetBinding, Key_KeynumToString
 } from './keys.js';
 import { cl_forwardspeed, cl_backspeed } from './cl_input.js';
-import { sensitivity, m_pitch, lookspring, lookstrafe } from './cl_main.js';
+import { sensitivity, m_pitch, lookspring, lookstrafe, cl_color } from './cl_main.js';
 import { volume } from './sound.js';
 import { Cvar_SetValue, Cvar_VariableValue } from './cvar.js';
 import { scr_viewsize, scr_con_current } from './gl_screen.js';
 import { v_gamma } from './view.js';
 import { gl_texturemode, GL_UpdateTextureFiltering } from './glquake.js';
+import { skill, coop, teamplay, deathmatch, svs } from './server.js';
+import { Rooms_Create, Rooms_Explain, Rooms_Join, Rooms_Leave, Rooms_List } from './net_rooms.js';
 import { Touch_ExitFullscreen } from './touch.js';
 import { Draw_GetVirtualWidth, Draw_GetVirtualHeight } from './gl_draw.js';
 import { SAVEGAME_COMMENT_LENGTH } from './quakedef.js';
@@ -55,7 +57,109 @@ export let m_state = m_none;
 export let m_entersound = false;
 let m_recursiveDraw = false;
 
+let m_return_reason = '';
+
 let m_save_demonum = 0;
+
+/*
+==============================================================================
+
+			LAN CONFIG MENU (Join Game)
+
+==============================================================================
+*/
+
+// Room list state
+let slist_rooms = []; // Array of {code, host, map, playerCount, maxPlayers}
+let slist_cursor = 0;
+let slist_fetching = false;
+let slist_error = '';
+
+/**
+ * Look for the games that anyone can join
+ */
+async function M_FetchRooms() {
+
+	slist_fetching = true;
+	slist_error = '';
+	slist_rooms = [];
+
+	try {
+
+		slist_rooms = await Rooms_List();
+		if ( slist_cursor >= slist_rooms.length ) slist_cursor = 0;
+
+	} catch ( e ) {
+
+		slist_error = Rooms_Explain( e.reason || 'offline' );
+
+	}
+
+	slist_fetching = false;
+
+}
+
+/*
+==============================================================================
+
+			GAME OPTIONS MENU (New Game)
+
+==============================================================================
+*/
+
+let gameoptions_cursor = 0;
+const gameoptions_cursor_table = [ 40, 56, 64, 72, 80, 104, 112 ];
+const NUM_GAMEOPTIONS = 7;
+
+let maxplayers = 4;
+let startepisode = 2; // Default to Deathmatch Arena
+let startlevel = 1;   // Default to rapture1
+
+// Level data - shareware Episode 1 + community deathmatch maps
+const levels = [
+	{ name: 'start', description: 'Entrance' }, // 0
+
+	{ name: 'e1m1', description: 'Slipgate Complex' }, // 1
+	{ name: 'e1m2', description: 'Castle of the Damned' },
+	{ name: 'e1m3', description: 'The Necropolis' },
+	{ name: 'e1m4', description: 'The Grisly Grotto' },
+	{ name: 'e1m5', description: 'Gloom Keep' },
+	{ name: 'e1m6', description: 'The Door To Chthon' },
+	{ name: 'e1m7', description: 'The House of Chthon' },
+	{ name: 'e1m8', description: 'Ziggurat Vertigo' },
+
+	// Community deathmatch maps (freely distributable)
+	{ name: 'spinev2', description: 'Spine v2 (Headshot)' }, // 9
+	{ name: 'rapture1', description: 'Imminent Boom (Danimal)' },
+	{ name: 'naked5', description: 'Kinky Afro (Gandhi)' },
+	{ name: 'zed', description: 'Zed (Vondur)' },
+	{ name: 'efdm9', description: 'Tangerine Dream (Mr Fribbles)' },
+	{ name: 'baldm6', description: 'Scrap Metal (Bal)' },
+	{ name: 'edc', description: 'Eternal Dismemberment (Tyrann)' },
+	{ name: 'ultrav', description: 'UltraViolence (Escher)' },
+];
+
+const episodes = [
+	{ description: 'Welcome to Quake', firstLevel: 0, levels: 1 },
+	{ description: 'Doomed Dimension', firstLevel: 1, levels: 8 },
+	{ description: 'Deathmatch Arena', firstLevel: 9, levels: 8 }
+];
+
+/*
+==============================================================================
+
+			CONNECTION ERROR HANDLING
+
+==============================================================================
+*/
+
+/** Show in the Multiplayer menu why the game with the others ended, or didn't start. */
+export function M_ConnectionError( reason ) {
+
+	M_Menu_MultiPlayer_f();
+	m_return_reason = reason || 'Connection failed';
+
+}
 
 /*
 ==============================================================================
@@ -87,6 +191,7 @@ let _Draw_Fill = null;
 let _Draw_FadeScreen = null;
 let _Draw_ConsoleBackground = null;
 let _Draw_String = null;
+let _Draw_TransPicTranslate = null;
 let _Draw_SubPic = null;
 let _S_LocalSound = null;
 let _SCR_BeginLoadingPlaque = null;
@@ -119,6 +224,7 @@ export function M_SetExternals( externals ) {
 	if ( externals.host_time_get ) _host_time_get = externals.host_time_get;
 	if ( externals.realtime_get ) _realtime_get = externals.realtime_get;
 	if ( externals.CL_NextDemo ) _CL_NextDemo = externals.CL_NextDemo;
+	if ( externals.Draw_TransPicTranslate ) _Draw_TransPicTranslate = externals.Draw_TransPicTranslate;
 	if ( externals.Draw_SubPic ) _Draw_SubPic = externals.Draw_SubPic;
 
 }
@@ -202,6 +308,13 @@ function M_DrawPic( x, y, pic ) {
 
 export { M_DrawPic as M_DrawPic_export };
 
+function M_DrawTransPicTranslate( x, y, pic ) {
+
+	if ( _Draw_TransPicTranslate != null && pic != null )
+		_Draw_TransPicTranslate( x + ( ( _vid.width - 320 ) >> 1 ), y + ( ( _vid.height - 200 ) >> 1 ), pic, translationTable );
+
+}
+
 function M_DrawTextBox( x, y, width, lines ) {
 
 	if ( ! _Draw_CachePic ) return;
@@ -267,6 +380,53 @@ function M_DrawTextBox( x, y, width, lines ) {
 }
 
 /*
+==============================================================================
+
+			TRANSLATION TABLE (for player color)
+
+==============================================================================
+*/
+
+const TOP_RANGE = 16;
+const BOTTOM_RANGE = 96;
+
+const identityTable = new Uint8Array( 256 );
+const translationTable = new Uint8Array( 256 );
+
+function M_BuildTranslationTable( top, bottom ) {
+
+	for ( let j = 0; j < 256; j ++ )
+		identityTable[ j ] = j;
+
+	translationTable.set( identityTable );
+
+	if ( top < 128 ) {
+
+		for ( let j = 0; j < 16; j ++ )
+			translationTable[ TOP_RANGE + j ] = identityTable[ top + j ];
+
+	} else {
+
+		for ( let j = 0; j < 16; j ++ )
+			translationTable[ TOP_RANGE + j ] = identityTable[ top + 15 - j ];
+
+	}
+
+	if ( bottom < 128 ) {
+
+		for ( let j = 0; j < 16; j ++ )
+			translationTable[ BOTTOM_RANGE + j ] = identityTable[ bottom + j ];
+
+	} else {
+
+		for ( let j = 0; j < 16; j ++ )
+			translationTable[ BOTTOM_RANGE + j ] = identityTable[ bottom + 15 - j ];
+
+	}
+
+}
+
+/*
 ================
 M_ToggleMenu_f
 ================
@@ -311,7 +471,7 @@ export function M_ToggleMenu_f() {
 */
 
 let m_main_cursor = 0;
-const MAIN_ITEMS = 4;
+const MAIN_ITEMS = 5;
 
 // Check if we're currently playing (not watching demos)
 function M_InGame() {
@@ -351,25 +511,36 @@ function M_Main_Draw() {
 	const p = _Draw_CachePic( 'gfx/ttl_main.lmp' );
 	M_DrawPic( ( 320 - ( p ? p.width : 0 ) ) / 2, 4, p );
 
-	// The pictures have a Multiplayer row after Single Player, which is left out.
 	// Use the extended menu image (Continue + 5 items) if available, otherwise fall back to PAK images
 	const extPic = _Draw_CachePic( 'gfx/mainmenu_ext.lmp' );
-	const afterSingle = inGame ? 72 : 52;
 
 	if ( extPic != null ) {
 
-		// Without a game, the Continue row (first 21px) is skipped as well
-		if ( inGame ) M_DrawSubPic( 72, 32, extPic, 0, 41 );
-		else M_DrawSubPic( 72, 32, extPic, 21, 20 );
-		M_DrawSubPic( 72, afterSingle, extPic, 61, 72 );
+		if ( inGame ) {
+
+			// Draw full image (Continue + 5 items)
+			M_DrawTransPic( 72, 32, extPic );
+
+		} else {
+
+			// Skip the Continue row (first 21px), draw only the 5 regular items
+			M_DrawSubPic( 72, 32, extPic, 21, 112 );
+
+		}
 
 	} else {
 
 		// Fallback to original PAK images
-		const pic = _Draw_CachePic( 'gfx/mainmenu.lmp' );
-		if ( inGame ) M_DrawTransPic( 72, 32, _Draw_CachePic( 'gfx/continue.lmp' ) );
-		M_DrawSubPic( 72, afterSingle - 20, pic, 0, 20 );
-		M_DrawSubPic( 72, afterSingle, pic, 40, 72 );
+		if ( inGame ) {
+
+			M_DrawTransPic( 72, 32, _Draw_CachePic( 'gfx/continue.lmp' ) );
+			M_DrawTransPic( 72, 52, _Draw_CachePic( 'gfx/mainmenu.lmp' ) );
+
+		} else {
+
+			M_DrawTransPic( 72, 32, _Draw_CachePic( 'gfx/mainmenu.lmp' ) );
+
+		}
 
 	}
 
@@ -426,12 +597,15 @@ function M_Main_Key( key ) {
 					M_Menu_SinglePlayer_f();
 					break;
 				case 1:
-					M_Menu_Options_f();
+					M_Menu_MultiPlayer_f();
 					break;
 				case 2:
-					M_Menu_Credits_f();
+					M_Menu_Options_f();
 					break;
 				case 3:
+					M_Menu_Credits_f();
+					break;
+				case 4:
 					// Exit fullscreen when entering quit menu
 					Touch_ExitFullscreen();
 					M_Menu_Quit_f();
@@ -706,6 +880,472 @@ function M_Save_Key( k ) {
 			load_cursor ++;
 			if ( load_cursor >= MAX_SAVEGAMES )
 				load_cursor = 0;
+			break;
+
+	}
+
+}
+
+/*
+==============================================================================
+
+			MULTIPLAYER MENU
+
+==============================================================================
+*/
+
+let m_multiplayer_cursor = 0;
+const MULTIPLAYER_ITEMS = 3;
+
+function M_Menu_MultiPlayer_f() {
+
+	setKeyDest( key_menu );
+	m_state = m_multiplayer;
+	m_entersound = true;
+	m_return_reason = '';
+
+}
+
+function M_MultiPlayer_Draw() {
+
+	if ( ! _Draw_CachePic ) return;
+
+	M_DrawTransPic( 16, 4, _Draw_CachePic( 'gfx/qplaque.lmp' ) );
+	const p = _Draw_CachePic( 'gfx/p_multi.lmp' );
+	M_DrawPic( ( 320 - ( p ? p.width : 0 ) ) / 2, 4, p );
+	M_DrawTransPic( 72, 32, _Draw_CachePic( 'gfx/mp_menu.lmp' ) );
+
+	const f = Math.floor( _host_time_get() * 10 ) % 6;
+	M_DrawTransPic( 54, 32 + m_multiplayer_cursor * 20, _Draw_CachePic( 'gfx/menudot' + ( f + 1 ) + '.lmp' ) );
+
+	// Error message from connection attempt
+	if ( m_return_reason ) {
+
+		M_PrintWhite( 72, 97, m_return_reason );
+
+	}
+
+}
+
+function M_MultiPlayer_Key( key ) {
+
+	switch ( key ) {
+
+		case K_ESCAPE:
+			M_Menu_Main_f();
+			break;
+		case K_DOWNARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			if ( ++ m_multiplayer_cursor >= MULTIPLAYER_ITEMS )
+				m_multiplayer_cursor = 0;
+			break;
+		case K_UPARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			if ( -- m_multiplayer_cursor < 0 )
+				m_multiplayer_cursor = MULTIPLAYER_ITEMS - 1;
+			break;
+		case K_ENTER:
+			m_entersound = true;
+			switch ( m_multiplayer_cursor ) {
+
+				case 0:
+					// Join Game -> LAN Config (the public games)
+					M_Menu_LanConfig_f();
+					break;
+				case 1:
+					// New Game -> Game Options
+					M_Menu_GameOptions_f();
+					break;
+				case 2:
+					M_Menu_Setup_f();
+					break;
+
+			}
+
+			break;
+
+	}
+
+}
+
+/*
+==============================================================================
+
+			LAN CONFIG MENU (Join Game)
+
+==============================================================================
+*/
+
+function M_Menu_LanConfig_f() {
+
+	setKeyDest( key_menu );
+	m_state = m_lanconfig;
+	m_entersound = true;
+
+	slist_cursor = 0;
+	m_return_reason = '';
+
+	// Fetch room list
+	M_FetchRooms();
+
+}
+
+function M_LanConfig_Draw() {
+
+	if ( ! _Draw_CachePic ) return;
+
+	M_DrawTransPic( 16, 4, _Draw_CachePic( 'gfx/qplaque.lmp' ) );
+	const p = _Draw_CachePic( 'gfx/p_multi.lmp' );
+	const basex = ( 320 - ( p ? p.width : 0 ) ) / 2;
+	M_DrawPic( basex, 4, p );
+
+	M_Print( basex, 32, 'Join Game' );
+
+	if ( slist_fetching ) {
+
+		M_Print( basex, 52, 'Searching for games...' );
+
+	} else if ( slist_error ) {
+
+		M_Print( basex, 52, slist_error );
+		M_Print( basex, 68, 'Press SPACE to retry' );
+
+	} else if ( slist_rooms.length === 0 ) {
+
+		M_Print( basex, 52, 'No games found' );
+		M_Print( basex, 68, 'Press SPACE to refresh' );
+
+	} else {
+
+		// Draw room list
+		const maxVisible = 8;
+		const startIdx = Math.max( 0, slist_cursor - maxVisible + 1 );
+
+		for ( let i = 0; i < maxVisible && ( startIdx + i ) < slist_rooms.length; i ++ ) {
+
+			const room = slist_rooms[ startIdx + i ];
+			const y = 52 + i * 12;
+
+			// Room name and map
+			const info = room.map + ' (' + room.playerCount + '/' + room.maxPlayers + ')';
+			M_Print( basex, y, info );
+
+			// Who runs it
+			M_PrintWhite( basex + 112, y, room.host.replace( /[^\x20-\x7e]/g, '' ).slice( 0, 15 ) );
+
+		}
+
+		// Draw cursor
+		const cursorY = 52 + ( slist_cursor - startIdx ) * 12;
+		M_DrawCharacter( basex - 8, cursorY, 12 + ( ( Math.floor( _realtime_get() * 4 ) ) & 1 ) );
+
+	}
+
+	// Error message from connection attempt
+	if ( m_return_reason ) {
+
+		M_PrintWhite( basex, 170, m_return_reason );
+
+	}
+
+}
+
+function M_LanConfig_Key( key ) {
+
+	switch ( key ) {
+
+		case K_ESCAPE:
+			M_Menu_MultiPlayer_f();
+			break;
+
+		case K_UPARROW:
+			if ( slist_rooms.length > 0 ) {
+
+				if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+				slist_cursor --;
+				if ( slist_cursor < 0 )
+					slist_cursor = slist_rooms.length - 1;
+
+			}
+
+			break;
+
+		case K_DOWNARROW:
+			if ( slist_rooms.length > 0 ) {
+
+				if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+				slist_cursor ++;
+				if ( slist_cursor >= slist_rooms.length )
+					slist_cursor = 0;
+
+			}
+
+			break;
+
+		case K_ENTER:
+			if ( slist_rooms.length > 0 && slist_cursor < slist_rooms.length ) {
+
+				const room = slist_rooms[ slist_cursor ];
+
+				// Don't allow joining full rooms
+				if ( room.playerCount >= room.maxPlayers ) {
+
+					if ( _S_LocalSound ) _S_LocalSound( 'misc/menu2.wav' );
+					m_return_reason = 'Room is full (' + room.playerCount + '/' + room.maxPlayers + ' players)';
+					break;
+
+				}
+
+				// Join selected room
+				M_RoomMessage( 'Joining the game...' );
+				Rooms_Join( room.code ).catch( ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
+
+			}
+
+			break;
+
+		case 32: // SPACE - refresh
+			M_FetchRooms();
+			break;
+
+	}
+
+}
+
+/*
+==============================================================================
+
+			WAITING FOR THE OTHERS
+
+==============================================================================
+*/
+
+let m_room_message = '';
+
+export function M_RoomMessage( message ) {
+
+	setKeyDest( key_menu );
+	m_state = m_search;
+	m_room_message = message;
+
+}
+
+function M_RoomMessage_Draw() {
+
+	if ( ! _Draw_CachePic ) return;
+
+	M_DrawTransPic( 16, 4, _Draw_CachePic( 'gfx/qplaque.lmp' ) );
+	const p = _Draw_CachePic( 'gfx/p_multi.lmp' );
+	const basex = ( 320 - ( p ? p.width : 0 ) ) / 2;
+	M_DrawPic( basex, 4, p );
+	M_Print( basex, 52, m_room_message );
+
+}
+
+function M_RoomMessage_Key( key ) {
+
+	if ( key !== K_ESCAPE ) return;
+	Rooms_Leave();
+	M_Menu_MultiPlayer_f();
+
+}
+
+/*
+==============================================================================
+
+			GAME OPTIONS MENU (New Game / Host)
+
+==============================================================================
+*/
+
+export function M_Menu_GameOptions_f() {
+
+	setKeyDest( key_menu );
+	m_state = m_gameoptions;
+	m_entersound = true;
+
+	if ( maxplayers === 0 )
+		maxplayers = svs.maxclients || 4;
+	if ( maxplayers < 2 )
+		maxplayers = 4;
+
+}
+
+function M_GameOptions_Draw() {
+
+	if ( ! _Draw_CachePic ) return;
+
+	M_DrawTransPic( 16, 4, _Draw_CachePic( 'gfx/qplaque.lmp' ) );
+	const p = _Draw_CachePic( 'gfx/p_multi.lmp' );
+	M_DrawPic( ( 320 - ( p ? p.width : 0 ) ) / 2, 4, p );
+
+	// Begin game button
+	M_DrawTextBox( 152, 32, 10, 1 );
+	M_Print( 160, 40, 'begin game' );
+
+	// Max players
+	M_Print( 0, 56, '      Max players' );
+	M_Print( 160, 56, String( maxplayers ) );
+
+	// Game type
+	M_Print( 0, 64, '        Game Type' );
+	if ( coop.value )
+		M_Print( 160, 64, 'Cooperative' );
+	else
+		M_Print( 160, 64, 'Deathmatch' );
+
+	// Teamplay
+	M_Print( 0, 72, '         Teamplay' );
+	let teamplayMsg;
+	switch ( Math.floor( teamplay.value ) ) {
+
+		case 1: teamplayMsg = 'No Friendly Fire'; break;
+		case 2: teamplayMsg = 'Friendly Fire'; break;
+		default: teamplayMsg = 'Off'; break;
+
+	}
+
+	M_Print( 160, 72, teamplayMsg );
+
+	// Skill
+	M_Print( 0, 80, '            Skill' );
+	let skillMsg;
+	if ( skill.value === 0 )
+		skillMsg = 'Easy difficulty';
+	else if ( skill.value === 1 )
+		skillMsg = 'Normal difficulty';
+	else if ( skill.value === 2 )
+		skillMsg = 'Hard difficulty';
+	else
+		skillMsg = 'Nightmare difficulty';
+	M_Print( 160, 80, skillMsg );
+
+	// Episode
+	M_Print( 0, 104, '         Episode' );
+	M_Print( 160, 104, episodes[ startepisode ].description );
+
+	// Level
+	M_Print( 0, 112, '           Level' );
+	const levelIdx = episodes[ startepisode ].firstLevel + startlevel;
+	M_Print( 160, 112, levels[ levelIdx ].description );
+	M_Print( 160, 120, levels[ levelIdx ].name );
+
+	// Cursor
+	M_DrawCharacter( 144, gameoptions_cursor_table[ gameoptions_cursor ], 12 + ( ( Math.floor( _realtime_get() * 4 ) ) & 1 ) );
+
+}
+
+function M_NetStart_Change( dir ) {
+
+	switch ( gameoptions_cursor ) {
+
+		case 1: // Max players
+			maxplayers += dir;
+			if ( maxplayers > 4 )
+				maxplayers = 4;
+			if ( maxplayers < 2 )
+				maxplayers = 2;
+			break;
+
+		case 2: // Game type (coop/deathmatch)
+			Cvar_SetValue( 'coop', coop.value ? 0 : 1 );
+			break;
+
+		case 3: // Teamplay
+			Cvar_SetValue( 'teamplay', teamplay.value + dir );
+			if ( teamplay.value > 2 )
+				Cvar_SetValue( 'teamplay', 0 );
+			else if ( teamplay.value < 0 )
+				Cvar_SetValue( 'teamplay', 2 );
+			break;
+
+		case 4: // Skill
+			Cvar_SetValue( 'skill', skill.value + dir );
+			if ( skill.value > 3 )
+				Cvar_SetValue( 'skill', 0 );
+			if ( skill.value < 0 )
+				Cvar_SetValue( 'skill', 3 );
+			break;
+
+		case 5: // Episode
+			startepisode += dir;
+
+			// Limit to available episodes (7 for registered, 2 for shareware)
+			const numEpisodes = 3; // Welcome, Episode 1, Deathmatch
+			if ( startepisode < 0 )
+				startepisode = numEpisodes - 1;
+			if ( startepisode >= numEpisodes )
+				startepisode = 0;
+
+			startlevel = 0;
+			break;
+
+		case 6: // Level
+			startlevel += dir;
+			const count = episodes[ startepisode ].levels;
+			if ( startlevel < 0 )
+				startlevel = count - 1;
+			if ( startlevel >= count )
+				startlevel = 0;
+			break;
+
+	}
+
+}
+
+function M_GameOptions_Key( key ) {
+
+	switch ( key ) {
+
+		case K_ESCAPE:
+			M_Menu_MultiPlayer_f();
+			break;
+
+		case K_UPARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			gameoptions_cursor --;
+			if ( gameoptions_cursor < 0 )
+				gameoptions_cursor = NUM_GAMEOPTIONS - 1;
+			break;
+
+		case K_DOWNARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			gameoptions_cursor ++;
+			if ( gameoptions_cursor >= NUM_GAMEOPTIONS )
+				gameoptions_cursor = 0;
+			break;
+
+		case K_LEFTARROW:
+			if ( gameoptions_cursor === 0 )
+				break;
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu3.wav' );
+			M_NetStart_Change( - 1 );
+			break;
+
+		case K_RIGHTARROW:
+			if ( gameoptions_cursor === 0 )
+				break;
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu3.wav' );
+			M_NetStart_Change( 1 );
+			break;
+
+		case K_ENTER:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu2.wav' );
+			if ( gameoptions_cursor === 0 ) {
+
+				// Begin game. Friends who are here already play along, and otherwise anyone can join.
+				const levelIdx = episodes[ startepisode ].firstLevel + startlevel;
+				M_RoomMessage( 'Starting the game...' );
+				Rooms_Create( {
+					map: levels[ levelIdx ].name,
+					maxplayers,
+					rules: { coop: coop.value, teamplay: teamplay.value, skill: skill.value }
+				} ).catch( ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
+				return;
+
+			}
+
+			M_NetStart_Change( 1 );
 			break;
 
 	}
@@ -1171,6 +1811,168 @@ function M_Keys_Key( key ) {
 /*
 ==============================================================================
 
+			SETUP MENU
+
+==============================================================================
+*/
+
+let setup_cursor = 3;
+const setup_cursor_table = [ 40, 64, 88, 124 ];
+let setup_myname = 'player';
+let setup_oldtop = 0;
+let setup_oldbottom = 0;
+let setup_top = 0;
+let setup_bottom = 0;
+const NUM_SETUP_CMDS = 4;
+
+function M_Menu_Setup_f() {
+
+	setKeyDest( key_menu );
+	m_state = m_setup;
+	m_entersound = true;
+
+	// Initialize from current values
+	setup_myname = _cl_name ? _cl_name.string : 'player';
+	setup_top = setup_oldtop = ( cl_color.value | 0 ) >> 4;
+	setup_bottom = setup_oldbottom = ( cl_color.value | 0 ) & 15;
+
+}
+
+function M_Setup_Draw() {
+
+	if ( ! _Draw_CachePic ) return;
+
+	M_DrawTransPic( 16, 4, _Draw_CachePic( 'gfx/qplaque.lmp' ) );
+	const p = _Draw_CachePic( 'gfx/p_multi.lmp' );
+	M_DrawPic( ( 320 - ( p ? p.width : 0 ) ) / 2, 4, p );
+
+	M_Print( 64, 40, 'Your name' );
+	M_DrawTextBox( 160, 32, 16, 1 );
+	M_Print( 168, 40, setup_myname );
+
+	M_Print( 64, 64, 'Shirt color' );
+	M_Print( 64, 88, 'Pants color' );
+
+	M_DrawTextBox( 64, 116, 14, 1 );
+	M_Print( 72, 124, 'Accept Changes' );
+
+	// Draw player color preview (bigbox + menuplyr with color translation)
+	const bigbox = _Draw_CachePic( 'gfx/bigbox.lmp' );
+	M_DrawTransPic( 160, 48, bigbox );
+	const menuplyr = _Draw_CachePic( 'gfx/menuplyr.lmp' );
+	M_BuildTranslationTable( setup_top * 16, setup_bottom * 16 );
+	M_DrawTransPicTranslate( 172, 56, menuplyr );
+
+	M_DrawCharacter( 56, setup_cursor_table[ setup_cursor ], 12 + ( ( Math.floor( _realtime_get() * 4 ) ) & 1 ) );
+
+	// Draw blinking cursor on text field
+	if ( setup_cursor === 0 )
+		M_DrawCharacter( 168 + 8 * setup_myname.length, setup_cursor_table[ setup_cursor ], 10 + ( ( Math.floor( _realtime_get() * 4 ) ) & 1 ) );
+
+}
+
+function M_Setup_Key( key ) {
+
+	switch ( key ) {
+
+		case K_ESCAPE:
+			M_Menu_MultiPlayer_f();
+			break;
+		case K_UPARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			setup_cursor --;
+			if ( setup_cursor < 0 )
+				setup_cursor = NUM_SETUP_CMDS - 1;
+			break;
+		case K_DOWNARROW:
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu1.wav' );
+			setup_cursor ++;
+			if ( setup_cursor >= NUM_SETUP_CMDS )
+				setup_cursor = 0;
+			break;
+		case K_LEFTARROW:
+			if ( setup_cursor < 1 )
+				return;
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu3.wav' );
+			if ( setup_cursor === 1 )
+				setup_top = setup_top - 1;
+			if ( setup_cursor === 2 )
+				setup_bottom = setup_bottom - 1;
+			break;
+		case K_RIGHTARROW:
+			if ( setup_cursor < 1 )
+				return;
+			if ( _S_LocalSound ) _S_LocalSound( 'misc/menu3.wav' );
+			if ( setup_cursor === 1 )
+				setup_top = setup_top + 1;
+			if ( setup_cursor === 2 )
+				setup_bottom = setup_bottom + 1;
+			break;
+		case K_ENTER:
+			if ( setup_cursor === 0 )
+				return;
+
+			if ( setup_cursor === 1 || setup_cursor === 2 ) {
+
+				// ENTER on color items acts as RIGHT arrow (goto forward in C)
+				if ( _S_LocalSound ) _S_LocalSound( 'misc/menu3.wav' );
+				if ( setup_cursor === 1 )
+					setup_top = setup_top + 1;
+				if ( setup_cursor === 2 )
+					setup_bottom = setup_bottom + 1;
+				break;
+
+			}
+
+			// setup_cursor == 3 (Accept)
+			Cbuf_AddText( 'name "' + setup_myname + '"\n' );
+			if ( setup_top !== setup_oldtop || setup_bottom !== setup_oldbottom )
+				Cbuf_AddText( 'color ' + setup_top + ' ' + setup_bottom + '\n' );
+			m_entersound = true;
+			M_Menu_MultiPlayer_f();
+
+			break;
+
+		case K_BACKSPACE:
+			if ( setup_cursor === 0 ) {
+
+				if ( setup_myname.length > 0 )
+					setup_myname = setup_myname.substring( 0, setup_myname.length - 1 );
+
+			}
+
+			break;
+
+		default:
+			// Character input for text fields
+			if ( key < 32 || key > 127 )
+				break;
+
+			if ( setup_cursor === 0 ) {
+
+				if ( setup_myname.length < 15 )
+					setup_myname = setup_myname + String.fromCharCode( key );
+
+			}
+
+			break;
+
+	}
+
+	if ( setup_top > 13 )
+		setup_top = 0;
+	if ( setup_top < 0 )
+		setup_top = 13;
+	if ( setup_bottom > 13 )
+		setup_bottom = 0;
+	if ( setup_bottom < 0 )
+		setup_bottom = 13;
+
+}
+
+/*
+==============================================================================
+
 			CREDITS MENU
 
 ==============================================================================
@@ -1347,12 +2149,16 @@ export function M_Init() {
 	Cmd_AddCommand( 'menu_singleplayer', M_Menu_SinglePlayer_f );
 	Cmd_AddCommand( 'menu_load', M_Menu_Load_f );
 	Cmd_AddCommand( 'menu_save', M_Menu_Save_f );
+	Cmd_AddCommand( 'menu_multiplayer', M_Menu_MultiPlayer_f );
+	Cmd_AddCommand( 'menu_setup', M_Menu_Setup_f );
 	Cmd_AddCommand( 'menu_options', M_Menu_Options_f );
 	Cmd_AddCommand( 'menu_keys', M_Menu_Keys_f );
 	Cmd_AddCommand( 'menu_video', M_Menu_Video_f );
 	Cmd_AddCommand( 'help', M_Menu_Credits_f );
 	Cmd_AddCommand( 'menu_credits', M_Menu_Credits_f );
 	Cmd_AddCommand( 'menu_quit', M_Menu_Quit_f );
+	Cmd_AddCommand( 'menu_lanconfig', M_Menu_LanConfig_f );
+	Cmd_AddCommand( 'menu_gameoptions', M_Menu_GameOptions_f );
 
 }
 
@@ -1370,11 +2176,16 @@ export function M_Keydown( key ) {
 		case m_singleplayer: M_SinglePlayer_Key( key ); return;
 		case m_load: M_Load_Key( key ); return;
 		case m_save: M_Save_Key( key ); return;
+		case m_multiplayer: M_MultiPlayer_Key( key ); return;
+		case m_setup: M_Setup_Key( key ); return;
 		case m_options: M_Options_Key( key ); return;
 		case m_keys: M_Keys_Key( key ); return;
 		case m_video: M_Video_Key( key ); return;
 		case m_credits: M_Credits_Key( key ); return;
 		case m_quit: M_Quit_Key( key ); return;
+		case m_lanconfig: M_LanConfig_Key( key ); return;
+		case m_gameoptions: M_GameOptions_Key( key ); return;
+		case m_search: M_RoomMessage_Key( key ); return;
 		default: return;
 
 	}
@@ -1415,11 +2226,16 @@ export function M_Draw() {
 		case m_singleplayer: M_SinglePlayer_Draw(); break;
 		case m_load: M_Load_Draw(); break;
 		case m_save: M_Save_Draw(); break;
+		case m_multiplayer: M_MultiPlayer_Draw(); break;
+		case m_setup: M_Setup_Draw(); break;
 		case m_options: M_Options_Draw(); break;
 		case m_keys: M_Keys_Draw(); break;
 		case m_video: M_Video_Draw(); break;
 		case m_credits: M_Credits_Draw(); break;
 		case m_quit: M_Quit_Draw(); break;
+		case m_lanconfig: M_LanConfig_Draw(); break;
+		case m_gameoptions: M_GameOptions_Draw(); break;
+		case m_search: M_RoomMessage_Draw(); break;
 
 	}
 
@@ -1490,6 +2306,10 @@ export function M_TouchInput( touchX, touchY, screenWidth, screenHeight ) {
 			M_LoadSave_Touch( vx, vy );
 			break;
 
+		case m_multiplayer:
+			M_MultiPlayer_Touch( vx, vy );
+			break;
+
 		case m_options:
 			M_Options_Touch( vx, vy );
 			break;
@@ -1504,6 +2324,14 @@ export function M_TouchInput( touchX, touchY, screenWidth, screenHeight ) {
 
 		case m_quit:
 			M_Quit_Touch( vx, vy );
+			break;
+
+		case m_lanconfig:
+			M_LanConfig_Touch( vx, vy );
+			break;
+
+		case m_gameoptions:
+			M_GameOptions_Touch( vx, vy );
 			break;
 
 	}
@@ -1568,6 +2396,23 @@ function M_LoadSave_Touch( vx, vy ) {
 
 }
 
+// Multiplayer menu touch
+function M_MultiPlayer_Touch( vx, vy ) {
+
+	if ( vy >= 32 && vy < 32 + MULTIPLAYER_ITEMS * 20 ) {
+
+		const item = Math.floor( ( vy - 32 ) / 20 );
+		if ( item >= 0 && item < MULTIPLAYER_ITEMS ) {
+
+			m_multiplayer_cursor = item;
+			M_MultiPlayer_Key( K_ENTER );
+
+		}
+
+	}
+
+}
+
 // Options menu touch - items at y=32, 8px spacing
 function M_Options_Touch( vx, vy ) {
 
@@ -1612,6 +2457,42 @@ function M_Quit_Touch( vx, vy ) {
 	} else {
 
 		M_Quit_Key( 110 ); // 'n'
+
+	}
+
+}
+
+// LAN Config touch - handle room list selection
+function M_LanConfig_Touch( vx, vy ) {
+
+	// Room list starts at y=52 with 12px spacing
+	if ( slist_rooms.length > 0 && vy >= 52 && vy < 52 + slist_rooms.length * 12 ) {
+
+		const item = Math.floor( ( vy - 52 ) / 12 );
+		if ( item >= 0 && item < slist_rooms.length ) {
+
+			slist_cursor = item;
+			M_LanConfig_Key( K_ENTER );
+
+		}
+
+	}
+
+}
+
+// Game Options touch - handle all options
+function M_GameOptions_Touch( vx, vy ) {
+
+	// Find which row was touched based on cursor table
+	for ( let i = 0; i < NUM_GAMEOPTIONS; i ++ ) {
+
+		if ( vy >= gameoptions_cursor_table[ i ] - 4 && vy < gameoptions_cursor_table[ i ] + 12 ) {
+
+			gameoptions_cursor = i;
+			M_GameOptions_Key( K_ENTER );
+			return;
+
+		}
 
 	}
 
