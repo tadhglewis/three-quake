@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: removed the WebTransport driver, as this copy is for one player.
 // Ported from: WinQuake/net_main.c -- network main module
 
 import { Sys_Error, Sys_FloatTime } from './sys.js';
@@ -32,16 +33,8 @@ import {
 	Loop_GetMessage, Loop_SendMessage, Loop_SendUnreliableMessage,
 	Loop_CanSendMessage, Loop_CanSendUnreliableMessage, Loop_Close
 } from './net_loop.js';
-import {
-	WT_Init, WT_Shutdown, WT_Listen,
-	WT_SearchForHosts, WT_Connect, WT_CheckNewConnections,
-	WT_QGetMessage, WT_QSendMessage, WT_SendUnreliableMessage,
-	WT_CanSendMessage, WT_CanSendUnreliableMessage, WT_Close,
-	WT_QueryRooms, WT_CreateRoom
-} from './net_webtransport.js';
-
-// Re-export for menu room list/creation
-export { WT_QueryRooms, WT_CreateRoom };
+// The modules import each other, and they only load in this order.
+import './menu.js';
 import { MAX_SCOREBOARD } from './quakedef.js';
 
 //============================================================================
@@ -870,26 +863,6 @@ export function NET_Init() {
 	net_drivers[ 0 ].CanSendUnreliableMessage = Loop_CanSendUnreliableMessage;
 	net_drivers[ 0 ].Close = Loop_Close;
 	net_drivers[ 0 ].Shutdown = Loop_Shutdown;
-
-	// Set up the WebTransport driver (driver 1) for multiplayer
-	if ( typeof WebTransport !== 'undefined' ) {
-
-		set_net_numdrivers( 2 );
-		net_drivers[ 1 ].name = 'WebTransport';
-		net_drivers[ 1 ].Init = WT_Init;
-		net_drivers[ 1 ].Listen = WT_Listen;
-		net_drivers[ 1 ].SearchForHosts = WT_SearchForHosts;
-		net_drivers[ 1 ].Connect = WT_Connect;
-		net_drivers[ 1 ].CheckNewConnections = WT_CheckNewConnections;
-		net_drivers[ 1 ].QGetMessage = WT_QGetMessage;
-		net_drivers[ 1 ].QSendMessage = WT_QSendMessage;
-		net_drivers[ 1 ].SendUnreliableMessage = WT_SendUnreliableMessage;
-		net_drivers[ 1 ].CanSendMessage = WT_CanSendMessage;
-		net_drivers[ 1 ].CanSendUnreliableMessage = WT_CanSendUnreliableMessage;
-		net_drivers[ 1 ].Close = WT_Close;
-		net_drivers[ 1 ].Shutdown = WT_Shutdown;
-
-	}
 
 	// initialize all the drivers
 	for ( let d = 0; d < net_numdrivers; d ++ ) {

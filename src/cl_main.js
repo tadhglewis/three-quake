@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: a failed connection no longer returns to the multiplayer menu.
 // Ported from: WinQuake/cl_main.c -- client main loop
 
 import { MAX_MODELS, MAX_SOUNDS, MAX_EDICTS, MAX_LIGHTSTYLES,
@@ -28,8 +29,6 @@ import { CL_InitTEnts, CL_UpdateTEnts } from './cl_tent.js';
 import { host_frametime, realtime, Host_Error, Host_ShutdownServer, Host_ClearMemory, sv } from './host.js';
 import { SCR_EndLoadingPlaque, SCR_BeginLoadingPlaque } from './gl_screen.js';
 import { S_StopAllSounds } from './snd_dma.js';
-import { M_ConnectionError, M_ShouldReturnOnError } from './menu.js';
-import { key_menu, set_key_dest } from './keys.js';
 import { CL_InitPrediction, CL_ResetPrediction, CL_PredictMove,
 	CL_GetPredictedPlayer, CL_SetUpPlayerPrediction,
 	CL_GetServerSequence, CL_GetValidSequence, CL_GetEntityFrame,
@@ -294,14 +293,6 @@ export async function CL_EstablishConnection( host ) {
 		// Connection failed with error
 		Con_Printf( 'CL_Connect: %s\n', error.message || 'connection failed' );
 
-		// Return to menu if we should
-		if ( M_ShouldReturnOnError() ) {
-
-			M_ConnectionError( error.message || 'Connection failed' );
-			set_key_dest( key_menu );
-
-		}
-
 		return;
 
 	}
@@ -309,14 +300,6 @@ export async function CL_EstablishConnection( host ) {
 	if ( ! cls.netcon ) {
 
 		Con_Printf( 'CL_Connect: connect failed\n' );
-
-		// Return to menu if we should
-		if ( M_ShouldReturnOnError() ) {
-
-			M_ConnectionError( 'Connection refused' );
-			set_key_dest( key_menu );
-
-		}
 
 		return;
 

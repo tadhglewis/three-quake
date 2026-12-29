@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: removed the online rooms.
 // Ported from: WinQuake/host.c -- coordinates spawning and killing of local servers
 
 import { Sys_Printf, Sys_Error, Sys_FloatTime } from './sys.js';
@@ -17,7 +18,7 @@ import { M_Init, M_SetExternals } from './menu.js';
 import { PR_Init } from './pr_edict.js';
 import { Mod_Init, Mod_ClearAll, R_InitTextures } from './gl_model.js';
 import { NET_Init, NET_Poll, NET_Shutdown, NET_SendMessage, NET_CanSendMessage,
-	NET_GetMessage, NET_SendToAll, WT_QueryRooms, WT_CreateRoom } from './net_main.js';
+	NET_GetMessage, NET_SendToAll } from './net_main.js';
 import { SV_Init, SV_CheckForNewClients, SV_ClearDatagram,
 	SV_SendClientMessages, SV_DropClient } from './sv_main.js';
 import { SV_RunClients } from './sv_user.js';
@@ -325,8 +326,6 @@ export async function Host_Init( parms ) {
 		host_time_get: () => host_time,
 		realtime_get: () => realtime,
 		CL_NextDemo: CL_NextDemo,
-		WT_QueryRooms: WT_QueryRooms,
-		WT_CreateRoom: WT_CreateRoom,
 		cl_name: cl_name,
 		Draw_TransPicTranslate: Draw_TransPicTranslate,
 		Draw_SubPic: Draw_SubPic

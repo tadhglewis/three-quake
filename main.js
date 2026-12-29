@@ -1,3 +1,4 @@
+// Changed 2026-12-29 for tadhglewis/three-quake: a link can no longer join a room on the online server.
 // Three-Quake entry point
 // Equivalent to WinQuake/sys_win.c WinMain() + main()
 
@@ -73,19 +74,6 @@ async function main() {
 		} catch ( e ) {
 
 			Sys_Printf( 'Warning: Could not load custom menu images\\n' );
-
-		}
-
-		// Check URL parameters for auto-join
-		const urlParams = new URLSearchParams( window.location.search );
-		const roomId = urlParams.get( 'room' );
-
-		if ( roomId ) {
-
-			const serverUrl = urlParams.get( 'server' ) || 'https://wts.mrdoob.com:4433';
-			const connectUrl = serverUrl + '?room=' + encodeURIComponent( roomId );
-			Sys_Printf( 'Auto-joining room: %s\\n', roomId );
-			Cbuf_AddText( 'connect "' + connectUrl + '"\n' );
 
 		}
 
