@@ -19,7 +19,7 @@ import { scr_viewsize, scr_con_current } from './gl_screen.js';
 import { v_gamma } from './view.js';
 import { gl_texturemode, GL_UpdateTextureFiltering } from './glquake.js';
 import { skill, coop, teamplay, deathmatch, svs } from './server.js';
-import { Rooms_Create, Rooms_Explain, Rooms_Join, Rooms_Leave, Rooms_List } from './net_rooms.js';
+import { Rooms_Create, Rooms_Explain, Rooms_Join, Rooms_Leave, Rooms_List, Rooms_PlayOnline } from './net_rooms.js';
 import { Touch_ExitFullscreen } from './touch.js';
 import { Draw_GetVirtualWidth, Draw_GetVirtualHeight } from './gl_draw.js';
 import { SAVEGAME_COMMENT_LENGTH } from './quakedef.js';
@@ -1013,7 +1013,8 @@ function M_LanConfig_Draw() {
 	} else if ( slist_rooms.length === 0 ) {
 
 		M_Print( basex, 52, 'No games found' );
-		M_Print( basex, 68, 'Press SPACE to refresh' );
+		M_Print( basex, 68, 'Press ENTER to start one' );
+		M_Print( basex, 80, 'Press SPACE to refresh' );
 
 	} else {
 
@@ -1099,6 +1100,11 @@ function M_LanConfig_Key( key ) {
 				// Join selected room
 				M_RoomMessage( 'Joining the game...' );
 				Rooms_Join( room.code ).catch( ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
+
+			} else if ( slist_fetching === false && slist_error === '' ) {
+
+				M_RoomMessage( 'Starting the game...' );
+				Rooms_PlayOnline().catch( ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
 
 			}
 

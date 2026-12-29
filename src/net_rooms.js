@@ -12,7 +12,6 @@ import { Cvar_SetValue } from './cvar.js';
 import { NET_NewQSocket } from './net_main.js';
 import { net_message, net_driverlevel } from './net.js';
 import { sv, svs } from './server.js';
-import { cls, ca_connected } from './client.js';
 import { M_ConnectionError, M_Menu_GameOptions_f, M_RoomMessage } from './menu.js';
 import { set_key_dest, key_menu } from './keys.js';
 
@@ -52,23 +51,6 @@ export const Rooms_IsPublic = () => room !== null && room.shared.public === true
 
 ==============================================================================
 */
-
-function _toText( bytes ) {
-
-	let text = '';
-	for ( let i = 0; i < bytes.length; i ++ ) text += String.fromCharCode( bytes[ i ] );
-	return btoa( text );
-
-}
-
-function _toBytes( text ) {
-
-	const raw = atob( text );
-	const bytes = new Uint8Array( raw.length );
-	for ( let i = 0; i < raw.length; i ++ ) bytes[ i ] = raw.charCodeAt( i );
-	return bytes;
-
-}
 
 function _isNewer( sequence, current ) {
 
@@ -134,7 +116,7 @@ function _receive( link, packets ) {
 	if ( link === undefined || link === null || packets[ 0 ] !== link.id ) return;
 	for ( let i = 1; i < packets.length; i ++ ) {
 
-		if ( typeof packets[ i ] !== 'string' ) continue;
+		if ( packets[ i ] instanceof Uint8Array === false ) continue;
 		// A page that stood still for a while needs only what is newest.
 		if ( link.incoming.length >= MAX_WAITING ) {
 
@@ -144,7 +126,7 @@ function _receive( link, packets ) {
 
 		}
 
-		try { link.incoming.push( _toBytes( packets[ i ] ) ); } catch ( e ) { /* not one of ours */ }
+		link.incoming.push( packets[ i ] );
 
 	}
 
@@ -341,7 +323,7 @@ export async function Rooms_Create( options ) {
 
 	if ( room === null || room.isHost === false ) {
 
-		const opened = await DevsListened.join( { code: newCode(), create: 'only', maxPlayers: options.maxplayers } );
+		const opened = await DevsListened.join( { code: newCode(), create: 'only', maxPlayers: options.maxplayers, runHidden: true } );
 		opened.share( { public: true } );
 		Rooms_Use( opened );
 
@@ -358,6 +340,20 @@ function newCode() {
 
 }
 
+/** Join a game with a free place, or start one that others can join. */
+export async function Rooms_PlayOnline() {
+
+	const map = 'rapture1';
+	const found = await DevsListened.playOnline( {
+		maxPlayers: 4, runHidden: true, about: { map }, fits: ( { about } ) => MAP_NAME.test( about?.map )
+	} );
+	const isNew = found.isHost && found.shared.map === undefined;
+	if ( isNew ) found.share( { public: true } );
+	Rooms_Use( found );
+	if ( isNew ) Rooms_Start( { map, maxplayers: 4 } );
+
+}
+
 /** The games that anyone can join: { code, host, map, playerCount, maxPlayers } */
 export async function Rooms_List() {
 
@@ -369,7 +365,7 @@ export async function Rooms_List() {
 
 export async function Rooms_Join( code ) {
 
-	Rooms_Use( await DevsListened.join( { code } ) );
+	Rooms_Use( await DevsListened.join( { code, runHidden: true } ) );
 
 }
 
@@ -480,7 +476,7 @@ function _queue( sock, data, reliable ) {
 
 	const link = sock.driverdata;
 	if ( link === null || link.open === false || room === null ) return - 1;
-	link.outgoing.push( _toText( Rooms_Pack( sock, data.data, data.cursize, reliable ) ) );
+	link.outgoing.push( Rooms_Pack( sock, data.data, data.cursize, reliable ) );
 
 	// What a server sends is already timed, and all of one frame goes in one message.
 	const left = FLUSH_MS - ( performance.now() - link.sentAt );
@@ -531,12 +527,5 @@ export function Rooms_Close( sock ) {
 
 	if ( links.get( link.peerId ) === sock ) links.delete( link.peerId );
 	Con_DPrintf( 'Rooms_Close: ' + sock.address + '\n' );
-
-}
-
-/** The game has to go on for the others while this page is hidden. */
-export function Rooms_IsPlaying() {
-
-	return room !== null && ( sv.active || cls.state === ca_connected );
 
 }

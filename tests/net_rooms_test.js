@@ -85,10 +85,10 @@ Deno.test( 'a host accepts a player, reads their packets and notices that they l
 	assertEqual( JSON.stringify( room.sent.at( - 1 ) ), '{"name":"accept","data":"c1","to":"bob"}', 'answer' );
 	assertEqual( room.shared.map, 'rapture1', 'map for the next host' );
 
-	room.get( 'packets', [ 'old', 'AAAA' ] );
+	room.get( 'packets', [ 'old', new Uint8Array( 12 ) ] );
 	assertEqual( rooms.Rooms_GetMessage( sock ), 0, 'packets of an older connection' );
 	const packet = rooms.Rooms_Pack( socket(), new Uint8Array( [ 5 ] ), 1, false );
-	room.get( 'packets', [ 'c1', '%%%', btoa( String.fromCharCode( ...packet ) ) ] );
+	room.get( 'packets', [ 'c1', 'no bytes', packet ] );
 	assertEqual( rooms.Rooms_GetMessage( sock ), 2, 'an unreliable message' );
 	assertEqual( net_message.data[ 0 ], 5, 'its content' );
 
