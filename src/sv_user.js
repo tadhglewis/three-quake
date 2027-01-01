@@ -1,4 +1,4 @@
-// Changed 2026-12-29 for tadhglewis/three-quake: catch up when the moves of a client pile up.
+// Changed 2026-12-29 and 2027-01-01 for tadhglewis/three-quake: catch up when the moves of a client pile up.
 // Ported from: WinQuake/sv_user.c -- server code for moving users
 
 import { Rooms_IsBehind } from './net_rooms.js';
@@ -556,7 +556,8 @@ Returns false if the client should be killed
 // Maximum messages to process per client per frame.
 // Prevents infinite loops from async message queuing and
 // protects against malicious clients spamming messages to freeze the server.
-const MAX_MESSAGES_PER_CLIENT = 10;
+// A host at 5 frames a second gets about 15 in each, and has to read more to catch up.
+const MAX_MESSAGES_PER_CLIENT = 64;
 
 let _msgLoopCount = 0;
 const MAX_MSG_LOOP_WARN = 100;
