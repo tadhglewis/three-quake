@@ -1,3 +1,4 @@
+// Changed 2027-01-01 for tadhglewis/three-quake: predict through longer delays.
 // Ported from: QuakeWorld/client/cl_pred.c
 // Client-side prediction for smooth movement with low server tick rates
 
@@ -59,7 +60,9 @@ for ( let i = 0; i < MAX_CLIENTS; i++ ) {
 }
 
 // Command buffer for prediction
-const UPDATE_BACKUP = 64; // Must be power of 2
+// Without room for every move that is still on its way, the player's own view stands still.
+// 256 is 3.5 seconds at 72 frames a second.
+const UPDATE_BACKUP = 256; // Must be power of 2
 const UPDATE_MASK = UPDATE_BACKUP - 1;
 
 // Player state for prediction

@@ -1,10 +1,15 @@
 // Added 2026-12-29 for tadhglewis/three-quake.
 await import( '../src/gl_rsurf.js' );
 
-const { net_message, set_net_driverlevel, set_net_freeSockets, qsocket_t } = await import( '../src/net.js' );
+const { net_message, set_net_driverlevel, set_net_freeSockets, qsocket_t, net_drivers } = await import( '../src/net.js' );
 const { SZ_Alloc, COM_SetNetMessage } = await import( '../src/common.js' );
 const { Cbuf_Init, Cbuf_Execute, Cmd_Init, Cmd_AddCommand, Cmd_Argv } = await import( '../src/cmd.js' );
 const { svs, sv, client_t } = await import( '../src/server.js' );
+const { SV_SetState } = await import( '../src/sv_phys.js' );
+const { clc_nop } = await import( '../src/protocol.js' );
+const { SV_ReadClientMessage, SV_User_SetCallbacks } = await import( '../src/sv_user.js' );
+const { CL_StoreCommand, CL_AcknowledgeTransportSequence, CL_GetIncomingSequence, CL_ResetPrediction } = await import( '../src/cl_pred.js' );
+const { NET_GetMessage } = await import( '../src/net_main.js' );
 const rooms = await import( '../src/net_rooms.js' );
 
 Cbuf_Init();
@@ -147,5 +152,38 @@ Deno.test( 'the name can come after joining', () => {
 	Cbuf_Execute();
 	assertEqual( used, 'Bob', 'name from the site' );
 	rooms.Rooms_Leave();
+
+} );
+
+Deno.test( 'a slow host catches up with a player in one frame', () => {
+
+	const room = fakeRoom( true );
+	sockets( 5 );
+	svs.maxclients = 4;
+	svs.clients = Array.from( { length: 4 }, () => new client_t() );
+	rooms.Rooms_Use( room );
+	room.get( 'connect', 'c1' );
+	const sock = rooms.Rooms_CheckNewConnections();
+	net_drivers[ 1 ].QGetMessage = rooms.Rooms_GetMessage;
+
+	const client = socket();
+	const nop = new Uint8Array( [ clc_nop ] );
+	for ( let i = 0; i < 30; i ++ ) room.get( 'packets', [ 'c1', rooms.Rooms_Pack( client, nop, 1, false ) ] );
+	SV_SetState( sv, svs, null );
+	SV_User_SetCallbacks( { NET_GetMessage, host_client: Object.assign( svs.clients[ 1 ], { active: true, netconnection: sock } ) } );
+	assertEqual( SV_ReadClientMessage(), true, 'the player stays' );
+	assertEqual( rooms.Rooms_IsBehind( sock ), false, 'behind' );
+	rooms.Rooms_Leave();
+
+} );
+
+Deno.test( 'the prediction follows a player whose moves take long to arrive', () => {
+
+	CL_ResetPrediction();
+	const cmd = { msec: 14, angles: new Float32Array( 3 ), forwardmove: 0, sidemove: 0, upmove: 0, buttons: 0 };
+	for ( let i = 0; i < 150; i ++ ) CL_StoreCommand( cmd, i / 72, i );
+	CL_AcknowledgeTransportSequence( 10 );
+	assertEqual( CL_GetIncomingSequence(), 10, 'the last move that the host has' );
+	CL_ResetPrediction();
 
 } );
