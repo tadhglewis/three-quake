@@ -37,6 +37,7 @@ function fakeRoom( isHost ) {
 		isHost, maxPlayers: 4, sent, shared: {}, me: isHost ? ann : bob, host: ann, players: [ ann, bob ],
 		on( name, run ) { handlers[ name ] = run; return () => delete handlers[ name ]; },
 		send( name, data, to ) { sent.push( { name, data, to } ); },
+		sendNewest( name, data, to ) { sent.push( { name, data, to, isNewest: true } ); },
 		share( values ) { Object.assign( this.shared, values ); },
 		find( id ) { return this.players.find( ( player ) => player.id === id ); },
 		leave() {}, makePublic() {},
@@ -96,8 +97,10 @@ Deno.test( 'a host accepts a player, reads their packets and notices that they l
 	rooms.Rooms_SendUnreliableMessage( sock, message( 1 ) );
 	rooms.Rooms_SendMessage( sock, message( 2 ) );
 	await null;
-	assertEqual( room.sent.length, 1, 'one message for a frame' );
-	assertEqual( room.sent[ 0 ].data.length, 3, 'with both packets' );
+	assertEqual( room.sent.map( ( { name, data } ) => name + data.length ).join(), 'packets2,moves2', 'what must arrive goes first' );
+	assertEqual( room.sent[ 1 ].isNewest, true, 'the rest may be skipped' );
+	room.get( 'moves', [ 'c1', rooms.Rooms_Pack( { ...socket(), sendSequence: 7 }, new Uint8Array( [ 6 ] ), 1, false ) ] );
+	assertEqual( rooms.Rooms_GetMessage( sock ), 2, 'a move' );
 
 	room.get( 'leave', { id: 'bob' } );
 	assertEqual( rooms.Rooms_GetMessage( sock ), - 1, 'they left' );

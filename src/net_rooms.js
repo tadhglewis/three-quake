@@ -107,7 +107,12 @@ function _flush( link ) {
 	link.timer = 0;
 	if ( link.open === false || room === null || link.outgoing.length === 0 ) return;
 	link.sentAt = performance.now();
-	room.send( 'packets', [ link.id, ...link.outgoing.splice( 0 ) ], link.peerId );
+	const packets = link.outgoing.splice( 0 );
+	const reliable = packets.filter( ( packet ) => packet[ 0 ] === 1 );
+	const others = packets.filter( ( packet ) => packet[ 0 ] !== 1 );
+	if ( reliable.length > 0 ) room.send( 'packets', [ link.id, ...reliable ], link.peerId );
+	// On a slow connection the older ones of these are skipped, as they were over UDP.
+	if ( others.length > 0 ) room.sendNewest( 'moves', [ link.id, ...others ], link.peerId );
 
 }
 
@@ -228,14 +233,17 @@ export function Rooms_Use( next ) {
 	_forget();
 	room = next;
 
+	const take = ( packets, from ) => {
+
+		if ( Array.isArray( packets ) === false ) return;
+		if ( room.isHost ) _receive( links.get( from.id )?.driverdata, packets );
+		else if ( from.isHost ) _receive( clientSock?.driverdata, packets );
+
+	};
+
 	unsubscribe = [
-		room.on( 'packets', ( packets, from ) => {
-
-			if ( Array.isArray( packets ) === false ) return;
-			if ( room.isHost ) _receive( links.get( from.id )?.driverdata, packets );
-			else if ( from.isHost ) _receive( clientSock?.driverdata, packets );
-
-		} ),
+		room.on( 'packets', take ),
+		room.on( 'moves', take ),
 		room.on( 'connect', ( id, from ) => {
 
 			if ( room.isHost && typeof id === 'string' && links.get( from.id )?.driverdata?.id !== id )
