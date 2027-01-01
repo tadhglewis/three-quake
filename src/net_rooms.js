@@ -52,7 +52,7 @@ export const Rooms_IsPublic = () => room !== null && room.shared.public === true
 /** Whether this player picks the map: the host, or on a server whoever has been here longest. */
 function _leads( player = room.me ) {
 
-	return room.host?.role === 'server' ? room.players[ 0 ]?.id === player.id : player.isHost;
+	return room.host?.role === 'server' ? room.players.find( ( { away } ) => ! away )?.id === player.id : player.isHost;
 
 }
 
@@ -297,6 +297,7 @@ export function Rooms_Use( next, isStarting = false ) {
 			if ( room.isHost === false ) _pickMap();
 
 		} ),
+		room.on( 'away', () => { if ( room.isHost === false ) _pickMap(); } ),
 		// Only a server hears this, from whoever picks the map.
 		room.on( 'start', ( options, from ) => {
 

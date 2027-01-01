@@ -189,7 +189,8 @@ Deno.test( 'on a server, whoever has been here longest picks the map', () => {
 	served.get( 'start', { map: 'dm3' } );
 	Cbuf_Execute();
 	assertEqual( maps.length, 0, 'the server doesn\'t listen to just anyone' );
-	served.players.shift();
+	// Ann has lost her connection.
+	served.players[ 0 ].away = true;
 	served.get( 'start', { map: 'dm3; quit' } );
 	served.get( 'start', { map: 'dm3', isPublic: true } );
 	Cbuf_Execute();
