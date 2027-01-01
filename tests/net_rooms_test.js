@@ -152,3 +152,49 @@ Deno.test( 'the name can come after joining', () => {
 	rooms.Rooms_Leave();
 
 } );
+
+/** A room that a server hosts. */
+function servedRoom( me ) {
+
+	const room = fakeRoom( me === 'server' );
+	const server = { id: 'server', name: 'Server', role: 'server', isHost: true };
+	room.host = server;
+	room.me = me === 'server' ? server : room.find( me );
+	for ( const player of room.players ) player.isHost = false;
+	const { find } = room;
+	room.find = ( id ) => ( id === 'server' ? server : find.call( room, id ) );
+	return room;
+
+}
+
+Deno.test( 'on a server, whoever has been here longest picks the map', () => {
+
+	const room = servedRoom( 'ann' );
+	rooms.Rooms_Use( room );
+	rooms.Rooms_Start( { map: 'dm3', isPublic: true } );
+	assertEqual( room.sent.find( ( { name } ) => name === 'start' )?.to, 'host', 'who hears it' );
+	rooms.Rooms_Leave();
+
+	const other = servedRoom( 'bob' );
+	rooms.Rooms_Use( other );
+	rooms.Rooms_Start( { map: 'dm3' } );
+	assertEqual( other.sent.some( ( { name } ) => name === 'start' ), false, 'someone else' );
+	rooms.Rooms_Leave();
+
+	const maps = [];
+	Cmd_AddCommand( 'map', () => maps.push( Cmd_Argv( 1 ) ) );
+	const served = servedRoom( 'server' );
+	rooms.Rooms_Use( served );
+	// This is Bob.
+	served.get( 'start', { map: 'dm3' } );
+	Cbuf_Execute();
+	assertEqual( maps.length, 0, 'the server doesn\'t listen to just anyone' );
+	served.players.shift();
+	served.get( 'start', { map: 'dm3; quit' } );
+	served.get( 'start', { map: 'dm3', isPublic: true } );
+	Cbuf_Execute();
+	assertEqual( maps.join(), 'dm3', 'the map' );
+	assertEqual( served.shared.public, true, 'anyone can join' );
+	rooms.Rooms_Leave();
+
+} );

@@ -4,6 +4,9 @@
 // Whoever hosts the room runs the server in their browser, as in the listen
 // servers of 1996, and everyone else connects to them. When the host leaves,
 // the room picks another one, who starts the same map again.
+//
+// With ?server-file in the address the game's server.js hosts the room instead,
+// on a server of Devs Listened. Only for trying it out, and nothing links to it.
 
 import { Con_DPrintf, SZ_Clear, SZ_Write } from './common.js';
 import { COM_EnsureFile, COM_FindFile } from './pak.js';
@@ -38,11 +41,20 @@ const arriving = new Map(); // the players who want to connect, with the id of t
 
 const newId = () => Math.random().toString( 36 ).slice( 2, 10 );
 
-export const Rooms_Available = () => globalThis.DevsListened != null;
+export const Rooms_OnServer = new URLSearchParams( globalThis.location?.search ).has( 'server-file' );
+
+export const Rooms_Available = () => room !== null || globalThis.DevsListened != null;
 export const Rooms_Active = () => room !== null;
 
 /** Strangers can be here, so nobody can chat. */
 export const Rooms_IsPublic = () => room !== null && room.shared.public === true;
+
+/** Whether this player picks the map: the host, or on a server whoever has been here longest. */
+function _leads( player = room.me ) {
+
+	return room.host?.role === 'server' ? room.players[ 0 ]?.id === player.id : player.isHost;
+
+}
 
 /*
 ==============================================================================
@@ -177,9 +189,17 @@ export function Rooms_Leave() {
 }
 
 /** Run the server for everyone in the room. */
-export function Rooms_Start( { map, maxplayers = room.shared.maxplayers, rules = room.shared.rules } ) {
+export function Rooms_Start( { map, maxplayers = room.shared.maxplayers, rules = room.shared.rules, isPublic = false } ) {
 
-	if ( room === null || room.isHost === false || MAP_NAME.test( map ) === false ) return;
+	if ( room === null || MAP_NAME.test( map ) === false ) return;
+	if ( room.isHost === false ) {
+
+		if ( _leads() ) room.send( 'start', { map, maxplayers, rules, isPublic }, 'host' );
+		return;
+
+	}
+
+	if ( isPublic === true ) room.share( { public: true } );
 	const number = ( value, most ) => Math.min( most, Math.max( 0, Math.floor( Number( value ) || 0 ) ) );
 	const max = Math.max( 2, number( maxplayers ?? 4, Math.min( 4, room.maxPlayers ) ) );
 	const { coop = 0, teamplay = 0, skill = 1 } = rules || {};
@@ -226,8 +246,15 @@ function _keepConnected() {
 
 }
 
-/** Play in this room from now on. */
-export function Rooms_Use( next ) {
+/** On a server, whoever leads the room picks the map from the same menu as a host. */
+function _pickMap() {
+
+	if ( room.shared.map === undefined && _leads() ) M_Menu_GameOptions_f();
+
+}
+
+/** Play in this room from now on. `isStarting` when a map comes right after this. */
+export function Rooms_Use( next, isStarting = false ) {
 
 	if ( room === next ) return;
 	_forget();
@@ -267,6 +294,13 @@ export function Rooms_Use( next ) {
 			arriving.delete( player.id );
 			const link = links.get( player.id )?.driverdata;
 			if ( link ) link.open = false;
+			if ( room.isHost === false ) _pickMap();
+
+		} ),
+		// Only a server hears this, from whoever picks the map.
+		room.on( 'start', ( options, from ) => {
+
+			if ( room.isHost && _leads( from ) ) Rooms_Start( options || {} );
 
 		} ),
 		room.on( 'host', () => {
@@ -288,6 +322,7 @@ export function Rooms_Use( next ) {
 
 		} ),
 	];
+	if ( room.me.role === 'server' ) return;
 	retryTimer = setInterval( _keepConnected, RETRY_MS );
 
 	// The site can send the player's name a moment after they join.
@@ -308,6 +343,7 @@ export function Rooms_Use( next ) {
 		Cbuf_AddText( 'disconnect_game\n' );
 		_wait();
 		_keepConnected();
+		if ( isStarting === false ) _pickMap();
 
 	} else if ( room.returned && room.shared.map ) Rooms_Start( { map: room.shared.map } );
 	else if ( room.shared.public !== true ) M_Menu_GameOptions_f();
@@ -329,15 +365,16 @@ export function Rooms_Explain( reason ) {
 /** A new game from the menu. In a room with friends it stays among them, and otherwise anyone can join. */
 export async function Rooms_Create( options ) {
 
-	if ( room === null || room.isHost === false ) {
+	const isPublic = room === null || _leads() === false;
+	if ( isPublic ) {
 
-		const opened = await DevsListened.join( { code: newCode(), create: 'only', maxPlayers: options.maxplayers, runHidden: true } );
-		opened.share( { public: true } );
-		Rooms_Use( opened );
+		const opened = await DevsListened.join( { code: newCode(), create: 'only', maxPlayers: options.maxplayers, runHidden: true, server: Rooms_OnServer } );
+		if ( opened.isHost ) opened.share( { public: true } );
+		Rooms_Use( opened, true );
 
 	}
 
-	Rooms_Start( options );
+	Rooms_Start( { ...options, isPublic } );
 
 }
 
@@ -353,19 +390,19 @@ export async function Rooms_PlayOnline() {
 
 	const map = 'rapture1';
 	const found = await DevsListened.playOnline( {
-		maxPlayers: 4, runHidden: true, about: { map }, fits: ( { about } ) => MAP_NAME.test( about?.map )
+		maxPlayers: 4, runHidden: true, server: Rooms_OnServer, about: { map }, fits: ( { about } ) => MAP_NAME.test( about?.map )
 	} );
-	const isNew = found.isHost && found.shared.map === undefined;
-	if ( isNew ) found.share( { public: true } );
-	Rooms_Use( found );
-	if ( isNew ) Rooms_Start( { map, maxplayers: 4 } );
+	const isNew = found.shared.map === undefined && ( found.isHost || ( Rooms_OnServer && found.players.length === 1 ) );
+	if ( found.isHost && isNew ) found.share( { public: true } );
+	Rooms_Use( found, isNew );
+	if ( isNew ) Rooms_Start( { map, maxplayers: 4, isPublic: true } );
 
 }
 
 /** The games that anyone can join: { code, host, map, playerCount, maxPlayers } */
 export async function Rooms_List() {
 
-	const found = await DevsListened.publicRooms();
+	const found = await DevsListened.publicRooms( undefined, { server: Rooms_OnServer } );
 	return found.filter( ( { about } ) => MAP_NAME.test( about?.map ) ).map( ( { code, host, players, maxPlayers, about } ) =>
 		( { code, host, map: about.map, playerCount: players, maxPlayers } ) );
 
@@ -373,7 +410,7 @@ export async function Rooms_List() {
 
 export async function Rooms_Join( code ) {
 
-	Rooms_Use( await DevsListened.join( { code, runHidden: true } ) );
+	Rooms_Use( await DevsListened.join( { code, runHidden: true, server: Rooms_OnServer } ) );
 
 }
 

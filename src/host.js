@@ -1,4 +1,4 @@
-// Changed 2026-12-29 for tadhglewis/three-quake: the menus use Devs Listened rooms.
+// Changed 2026-12-29 for tadhglewis/three-quake: the menus use Devs Listened rooms, and a server can run without a player.
 // Ported from: WinQuake/host.c -- coordinates spawning and killing of local servers
 
 import { Sys_Printf, Sys_Error, Sys_FloatTime } from './sys.js';
@@ -6,7 +6,7 @@ import { Con_Printf, Con_DPrintf, Con_SetPrintFunctions, SZ_Clear,
 	MSG_WriteByte, MSG_WriteString } from './common.js';
 import { svc_print, svc_disconnect } from './protocol.js';
 import { cvar_t, Cvar_RegisterVariable, Cvar_SetServerBroadcast, Cvar_WriteVariables } from './cvar.js';
-import { Cmd_Init, Cbuf_Init, Cbuf_Execute, Cbuf_AddText, Cbuf_InsertText, Cmd_SetClientCallbacks } from './cmd.js';
+import { Cmd_Init, Cmd_AddCommand, Cbuf_Init, Cbuf_Execute, Cbuf_AddText, Cbuf_InsertText, Cmd_SetClientCallbacks } from './cmd.js';
 import { Memory_Init } from './zone.js';
 import { V_Init } from './view.js';
 import { Chase_Init } from './chase.js';
@@ -585,6 +585,54 @@ function _Host_Frame_Internal( time ) {
 
 	CDAudio_Update();
 
+	host_framecount ++;
+
+}
+
+/*
+==================
+Host_InitDedicated, Host_DedicatedFrame
+
+The same for a server without a player of its own: server.js
+==================
+*/
+export function Host_InitDedicated() {
+
+	Memory_Init();
+	Cbuf_Init();
+	Cmd_Init();
+	Host_InitLocal();
+	cls.state = ca_dedicated;
+	Cmd_AddCommand( 'disconnect_game', () => Host_ShutdownServer( false ) );
+
+	PR_Init();
+	Mod_Init();
+	NET_Init();
+	SV_Init();
+	Cvar_SetServerBroadcast( ( msg ) => { if ( sv.active ) SV_BroadcastPrintf( '%s', msg ); } );
+	R_InitTextures();
+
+}
+
+export function Host_DedicatedFrame( time ) {
+
+	if ( ! _Host_FilterTime( time ) ) return;
+
+	try {
+
+		Cbuf_Execute();
+		NET_Poll();
+		if ( sv.active ) Host_ServerFrame();
+
+	} catch ( e ) {
+
+		// These stopped the game already. The next map starts another one.
+		if ( /^Host_(Error|EndGame):/.test( e.message ) === false ) throw e;
+		Con_Printf( '%s\n', e.message );
+
+	}
+
+	host_time += host_frametime;
 	host_framecount ++;
 
 }

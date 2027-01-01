@@ -12,7 +12,7 @@ import { sv } from './src/server.js';
 import { scene, camera } from './src/gl_rmain.js';
 import { renderer } from './src/vid.js';
 import { Draw_CachePicFromPNG } from './src/gl_draw.js';
-import { Rooms_Use, Rooms_Explain } from './src/net_rooms.js';
+import { Rooms_OnServer, Rooms_Use, Rooms_Explain } from './src/net_rooms.js';
 import { M_ConnectionError } from './src/menu.js';
 import { XR_Init } from './src/webxr.js';
 
@@ -80,7 +80,7 @@ async function main() {
 		}
 
 		// Play with friends, from the menu of the site. The game goes on for them while this page is hidden.
-		globalThis.DevsListened?.withFriends( { maxPlayers: 4, runHidden: true }, Rooms_Use, ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
+		globalThis.DevsListened?.withFriends( { maxPlayers: 4, runHidden: true, server: Rooms_OnServer }, ( room ) => Rooms_Use( room ), ( e ) => M_ConnectionError( Rooms_Explain( e.reason ) ) );
 
 		// Initialize WebXR (creates rig, offers VR session — must be after Host_Init)
 		XR_Init( scene );
