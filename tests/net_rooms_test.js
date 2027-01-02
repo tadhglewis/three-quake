@@ -199,3 +199,14 @@ Deno.test( 'on a server, whoever has been here longest picks the map', () => {
 	rooms.Rooms_Leave();
 
 } );
+
+Deno.test( 'a server that was started again tells who was connected to connect again', () => {
+
+	const room = servedRoom( 'server' );
+	rooms.Rooms_Use( room );
+	room.get( 'moves', [ 'before', new Uint8Array( [ 2, 0, 0, 0, 0, 0, 0, 0, 0 ] ) ] );
+	const { name, data, to } = room.sent.at( - 1 );
+	assertEqual( [ name, data, to ].join(), 'close,before,bob', 'what this player hears' );
+	rooms.Rooms_Leave();
+
+} );

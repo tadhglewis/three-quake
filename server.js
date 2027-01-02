@@ -5,7 +5,7 @@
 
 import { Host_InitDedicated, Host_DedicatedFrame } from './src/host.js';
 import { COM_AddPack, COM_FetchPak } from './src/pak.js';
-import { Rooms_Use } from './src/net_rooms.js';
+import { Rooms_Start, Rooms_Use } from './src/net_rooms.js';
 
 export const maxPlayers = 4;
 
@@ -18,6 +18,8 @@ export default async function ( room ) {
 	COM_AddPack( await COM_FetchPak( 'pak0.pak', 'pak0.pak' ) );
 	Rooms_Use( room );
 	Host_InitDedicated();
+	// It was started again in the middle of a game.
+	if ( room.returned && room.shared.map ) Rooms_Start( { map: room.shared.map } );
 
 	let last = performance.now();
 	setInterval( () => {

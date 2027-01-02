@@ -263,8 +263,13 @@ export function Rooms_Use( next, isStarting = false ) {
 	const take = ( packets, from ) => {
 
 		if ( Array.isArray( packets ) === false ) return;
-		if ( room.isHost ) _receive( links.get( from.id )?.driverdata, packets );
-		else if ( from.isHost ) _receive( clientSock?.driverdata, packets );
+		if ( room.isHost ) {
+
+			// A server that was started again doesn't know who was connected. Then they have to connect again.
+			if ( links.has( from.id ) === false ) room.send( 'close', packets[ 0 ], from.id );
+			_receive( links.get( from.id )?.driverdata, packets );
+
+		} else if ( from.isHost ) _receive( clientSock?.driverdata, packets );
 
 	};
 
