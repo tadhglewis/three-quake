@@ -371,44 +371,56 @@ export function SV_UnlinkEdict( ent ) {
 
 }
 
+function SV_IsTouching( ent, touch ) {
+
+	return touch !== ent && touch.free !== true && Boolean( touch.v.touch ) && touch.v.solid === SOLID_TRIGGER
+		&& ent.v.absmin[ 0 ] <= touch.v.absmax[ 0 ]
+		&& ent.v.absmin[ 1 ] <= touch.v.absmax[ 1 ]
+		&& ent.v.absmin[ 2 ] <= touch.v.absmax[ 2 ]
+		&& ent.v.absmax[ 0 ] >= touch.v.absmin[ 0 ]
+		&& ent.v.absmax[ 1 ] >= touch.v.absmin[ 1 ]
+		&& ent.v.absmax[ 2 ] >= touch.v.absmin[ 2 ];
+
+}
+
+function SV_FindTriggers( ent, node, found ) {
+
+	for ( let l = node.trigger_edicts.next; l !== node.trigger_edicts; l = l.next ) {
+
+		const touch = l._owner; // EDICT_FROM_AREA(l)
+		if ( touch && SV_IsTouching( ent, touch ) ) found.push( touch );
+
+	}
+
+	// recurse down both sides
+	if ( node.axis === - 1 )
+		return;
+
+	if ( ent.v.absmax[ node.axis ] > node.dist )
+		SV_FindTriggers( ent, node.children[ 0 ], found );
+	if ( ent.v.absmin[ node.axis ] < node.dist )
+		SV_FindTriggers( ent, node.children[ 1 ], found );
+
+}
+
 /*
 ====================
 SV_TouchLinks
+
+What is touched is found before any of it runs. A touch can take others out of
+the list, such as a backpack that is picked up, and going on from one of those
+never ended.
 ====================
 */
 export function SV_TouchLinks( ent, node ) {
 
-	// touch linked edicts
-	let l = node.trigger_edicts.next;
-	while ( l !== node.trigger_edicts ) {
+	const found = [];
+	SV_FindTriggers( ent, node, found );
 
-		const next = l.next;
-		const touch = l._owner; // EDICT_FROM_AREA(l)
-		if ( ! touch || touch === ent ) {
+	for ( const touch of found ) {
 
-			l = next;
-			continue;
-
-		}
-
-		if ( ! touch.v.touch || touch.v.solid !== SOLID_TRIGGER ) {
-
-			l = next;
-			continue;
-
-		}
-
-		if ( ent.v.absmin[ 0 ] > touch.v.absmax[ 0 ]
-			|| ent.v.absmin[ 1 ] > touch.v.absmax[ 1 ]
-			|| ent.v.absmin[ 2 ] > touch.v.absmax[ 2 ]
-			|| ent.v.absmax[ 0 ] < touch.v.absmin[ 0 ]
-			|| ent.v.absmax[ 1 ] < touch.v.absmin[ 1 ]
-			|| ent.v.absmax[ 2 ] < touch.v.absmin[ 2 ] ) {
-
-			l = next;
-			continue;
-
-		}
+		// The ones before this can have changed it.
+		if ( SV_IsTouching( ent, touch ) === false ) continue;
 
 		const old_self = pr_global_struct.self;
 		const old_other = pr_global_struct.other;
@@ -419,18 +431,7 @@ export function SV_TouchLinks( ent, node ) {
 		pr_global_struct.self = old_self;
 		pr_global_struct.other = old_other;
 
-		l = next;
-
 	}
-
-	// recurse down both sides
-	if ( node.axis === - 1 )
-		return;
-
-	if ( ent.v.absmax[ node.axis ] > node.dist )
-		SV_TouchLinks( ent, node.children[ 0 ] );
-	if ( ent.v.absmin[ node.axis ] < node.dist )
-		SV_TouchLinks( ent, node.children[ 1 ] );
 
 }
 
